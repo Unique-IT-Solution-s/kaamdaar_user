@@ -9,13 +9,19 @@ class ServiceDetailScreen extends StatefulWidget {
   final IconData serviceIcon;
   final Color serviceColor;
   final String? serviceImage;
+  final String? serviceImageUrl;
+  final String? categoryId;
+  final String? categoryDescription;
 
   const ServiceDetailScreen({
     super.key,
     required this.serviceName,
     required this.serviceIcon,
     required this.serviceColor,
-    this.serviceImage, 
+    this.serviceImage,
+    this.serviceImageUrl,
+    this.categoryId,
+    this.categoryDescription,
   });
 
   @override
@@ -23,38 +29,32 @@ class ServiceDetailScreen extends StatefulWidget {
       _ServiceDetailScreenState();
 }
 
-class _ServiceDetailScreenState extends State<ServiceDetailScreen>
-    with SingleTickerProviderStateMixin {
+class _ServiceDetailScreenState extends State<ServiceDetailScreen> {
   int? selectedTask;
 
   late final List<_ServiceTask> tasks;
-  late final AnimationController _heroController;
-  late final Animation<double> _heroFloat;
-  late final Animation<double> _heroScale;
 
   @override
   void initState() {
     super.initState();
     tasks = _getTasks(widget.serviceName);
-
-    // Subtle floating + breathing animation for the service icon.
-    _heroController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2200),
-    )..repeat(reverse: true);
-
-    _heroFloat = Tween<double>(begin: 0, end: -8).animate(
-      CurvedAnimation(parent: _heroController, curve: Curves.easeInOut),
-    );
-    _heroScale = Tween<double>(begin: 0.96, end: 1.04).animate(
-      CurvedAnimation(parent: _heroController, curve: Curves.easeInOut),
-    );
   }
 
-  @override
-  void dispose() {
-    _heroController.dispose();
-    super.dispose();
+  Widget _serviceHeroAssetOrIcon() {
+    if (widget.serviceImage != null && widget.serviceImage!.trim().isNotEmpty) {
+      return Image.asset(
+        widget.serviceImage!,
+        width: double.infinity,
+        height: double.infinity,
+        fit: BoxFit.contain,
+        errorBuilder: (context, error, stackTrace) => Icon(
+          widget.serviceIcon,
+          color: widget.serviceColor,
+          size: 68,
+        ),
+      );
+    }
+    return Icon(widget.serviceIcon, color: widget.serviceColor, size: 68);
   }
 
   // SERVICE-WISE TASKS
@@ -181,6 +181,10 @@ class _ServiceDetailScreenState extends State<ServiceDetailScreen>
   // SERVICE DESCRIPTION
   String get _description {
     if (selectedTask == null) {
+      final apiDescription = widget.categoryDescription?.trim();
+      if (apiDescription != null && apiDescription.isNotEmpty) {
+        return apiDescription;
+      }
       return 'Choose the service you need. Our trained professionals '
           'provide reliable and quality doorstep services.';
     }
@@ -311,53 +315,24 @@ class _ServiceDetailScreenState extends State<ServiceDetailScreen>
         // MAIN BODY
         body: Column(
           children: [
-            // COMMON SERVICE BACKGROUND + SERVICE-WISE ICON/IMAGE
-            // Keep only one background file for every service:
-            // assets/services/service_bg.png
+            // SERVICE IMAGE - show the complete asset without circular clipping.
             Container(
               width: double.infinity,
               height: 180,
-              decoration: const BoxDecoration(
-                image: DecorationImage(
-                  image: AssetImage('assets/services/service_bg1.png'),
-                  fit: BoxFit.cover,
-                ),
-              ),
+              color: const Color(0xFFDCDCDC),
               alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(
-                horizontal: 24,
-                vertical: 12,
-              ),
-              child: AnimatedBuilder(
-                animation: _heroController,
-                builder: (context, child) {
-                  return Transform.translate(
-                    offset: Offset(0, _heroFloat.value),
-                    child: Transform.scale(
-                      scale: _heroScale.value,
-                      child: child,
-                    ),
-                  );
-                },
-                child: widget.serviceImage != null &&
-                        widget.serviceImage!.trim().isNotEmpty
-                    ? Image.asset(
-                        widget.serviceImage!,
-                        width: 145,
-                        height: 145,
-                        fit: BoxFit.contain,
-                        errorBuilder: (context, error, stackTrace) => Icon(
-                          widget.serviceIcon,
-                          color: KaamdarColors.blue,
-                          size: 104,
-                        ),
-                      )
-                    : Icon(
-                        widget.serviceIcon,
-                        color: KaamdarColors.blue,
-                        size: 104,
-                      ),
-              ),
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+              child: widget.serviceImageUrl != null &&
+                      widget.serviceImageUrl!.trim().isNotEmpty
+                  ? Image.network(
+                      widget.serviceImageUrl!,
+                      width: double.infinity,
+                      height: double.infinity,
+                      fit: BoxFit.contain,
+                      errorBuilder: (context, error, stackTrace) =>
+                          _serviceHeroAssetOrIcon(),
+                    )
+                  : _serviceHeroAssetOrIcon(),
             ),
 
             // SERVICE DETAILS
@@ -369,7 +344,7 @@ class _ServiceDetailScreenState extends State<ServiceDetailScreen>
                   children: [
                     // SERVICE TITLE
                     Text(
-                      '${widget.serviceName} Service and Repair',
+                      '${widget.serviceName}',
                       style: const TextStyle(
                         fontSize: 20,
                         fontWeight: FontWeight.w700,
@@ -422,18 +397,24 @@ class _ServiceDetailScreenState extends State<ServiceDetailScreen>
                                   ),
                                   width: 52,
                                   height: 52,
-                                  decoration: const BoxDecoration(
-                                    // Removed the orange outline around the circle.
-                                    color: Color(0xFFDCEAF7),
+                                  decoration: BoxDecoration(
+                                    color: isSelected
+                                        ? KaamdarColors.blue
+                                        : const Color(0xFFDCEAF7),
                                     shape: BoxShape.circle,
+                                    border: Border.all(
+                                      color: isSelected
+                                          ? KaamdarColors.orange
+                                          : Colors.transparent,
+                                      width: 2,
+                                    ),
                                   ),
-                                  // Inner service icons stay static.
                                   child: Icon(
                                     task.icon,
                                     color: isSelected
-                                        ? KaamdarColors.orange
+                                        ? Colors.white
                                         : KaamdarColors.blue,
-                                    size: 27,
+                                    size: 25,
                                   ),
                                 ),
                                 const SizedBox(height: 7),

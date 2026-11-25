@@ -1,104 +1,146 @@
+
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
-import 'user_session.dart';
 
-class ServiceCategory {
-  final String id;
-  final String name;
-  final String slug;
-  final String description;
-  final String? imageUrl;
-  final String? icon;
-  final bool isActive;
-  final bool isFeatured;
-  final int sortOrder;
-
-  const ServiceCategory({
-    required this.id,
-    required this.name,
-    required this.slug,
-    required this.description,
-    required this.imageUrl,
-    required this.icon,
-    required this.isActive,
-    required this.isFeatured,
-    required this.sortOrder,
-  });
-
-  factory ServiceCategory.fromJson(Map<String, dynamic> json) {
-    final image = json['image'];
-    return ServiceCategory(
-      id: (json['_id'] ?? '').toString(),
-      name: (json['category_name'] ?? 'Service').toString(),
-      slug: (json['slug'] ?? '').toString(),
-      description: (json['description'] ?? '').toString(),
-      imageUrl: image is Map ? image['url']?.toString() : null,
-      icon: json['icon']?.toString(),
-      isActive: json['is_active'] == true,
-      isFeatured: json['is_featured'] == true,
-      sortOrder: int.tryParse('${json['sort_order'] ?? 0}') ?? 0,
-    );
-  }
-}
+import 'auth_api_service.dart';
+import '../widgets/home_category_section.dart';
 
 class CategoriesApiService {
-  static const String _url =
-      'http://192.168.1.4:4000/api/v1/admin/categories';
+  CategoriesApiService._();
 
-  static Future<String> _getToken() async {
-    final user = await UserSession.getUser();
-    String? token;
-    for (final key in ['accessToken', 'access_token', 'token']) {
-      final value = user[key];
-      if (value is String && value.trim().isNotEmpty) {
-        token = value.trim();
-        break;
-      }
-    }
-    if (token == null && user['tokens'] is Map) {
-      final tokens = Map<String, dynamic>.from(user['tokens'] as Map);
-      token = (tokens['accessToken'] ?? tokens['access_token'] ?? tokens['access'])?.toString();
-    }
+  static const String _endpoint =
+      'http://192.168.1.7:4000/api/v1/admin/categories?is_active=true';
+
+  static const Duration _timeout = Duration(seconds: 200);
+
+  static Future<List<KaamdarCategory>> getAllCategories() async {
+    final token = await AuthApiService.getAccessToken();
+
     if (token == null || token.trim().isEmpty) {
-      throw Exception('Access token nahi mila. Login response mein accessToken save hona chahiye.');
+      throw Exception('Login session token nahi mila. Please login again.');
     }
-    return token;
-  }
 
-  static Future<List<ServiceCategory>> getCategories() async {
-    final token = await _getToken();
-    final response = await http.get(
-      Uri.parse(_url),
-      headers: {
-        'Accept': 'application/json',
-        'accessToken': token,
-        'Authorization': 'Bearer $token',
-        'x-access-token': token,
-      },
-    ).timeout(const Duration(seconds: 25));
-
-    dynamic decoded;
     try {
-      decoded = jsonDecode(response.body);
-    } catch (_) {
-      throw Exception('Server se invalid response mila.');
-    }
-    if (response.statusCode < 200 || response.statusCode >= 300 ||
-        decoded is! Map || decoded['success'] != true) {
-      throw Exception(decoded is Map
-          ? (decoded['message']?.toString() ?? 'Categories load nahi hui.')
-          : 'Categories load nahi hui.');
-    }
+      final List<KaamdarCategory> allCategories = [];
 
-    final data = decoded['data'];
-    final raw = data is Map ? data['categories'] : null;
-    if (raw is! List) return [];
-    final categories = raw
-        .whereType<Map>()
-        .map((item) => ServiceCategory.fromJson(Map<String, dynamic>.from(item)))
-        .where((item) => item.id.isNotEmpty && item.isActive)
-        .toList();
-    categories.sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
-    return categories;
+      int currentPage = 1;
+      int totalPages = 1;
+
+      do {
+        final uri = Uri.parse(_endpoint).replace(
+          queryParameters: {
+            'page': currentPage.toString(),
+            'limit': '10',
+          },
+        );
+
+        debugPrint('FETCHING CATEGORY PAGE: $currentPage');
+
+        final response = await http
+            .get(
+              uri,
+              headers: {
+                'Accept': 'application/json',
+                'Content-Type': 'application/json',
+                'accesstoken': token,
+                'Authorization': 'Bearer $token',
+                'x-access-token': token,
+              },
+            )
+            .timeout(_timeout);
+
+        debugPrint('STATUS: ${response.statusCode}');
+
+        final dynamic body;
+
+        try {
+          body = jsonDecode(response.body);
+        } on FormatException {
+          throw Exception('Server se valid JSON response nahi mila.');
+        }
+
+        if (body is! Map) {
+          throw Exception('Invalid categories response format.');
+        }
+
+        final decoded = Map<String, dynamic>.from(body);
+
+        if (response.statusCode < 200 ||
+            response.statusCode >= 300) {
+          throw Exception(
+            'HTTP ${response.statusCode}: '
+            '${decoded['message'] ?? 'Categories fetch failed.'}',
+          );
+        }
+
+        if (decoded['success'] != true) {
+          throw Exception(
+            decoded['message']?.toString() ??
+                'Categories fetch failed.',
+          );
+        }
+
+        final data = decoded['data'];
+
+        if (data is! Map) {
+          throw Exception('Invalid categories data.');
+        }
+
+        final rawCategories = data['categories'];
+
+        if (rawCategories is! List) {
+          throw Exception('Response mein categories list nahi mili.');
+        }
+
+        final pagination = data['pagination'];
+
+        if (pagination is Map) {
+          totalPages = int.tryParse(
+                '${pagination['total_pages'] ?? 1}',
+              ) ??
+              1;
+        }
+
+        final pageCategories = rawCategories
+            .whereType<Map>()
+            .map(
+              (item) => KaamdarCategory.fromJson(
+                Map<String, dynamic>.from(item),
+              ),
+            )
+            .where((category) => category.id.isNotEmpty)
+            .toList();
+
+        allCategories.addAll(pageCategories);
+
+        debugPrint(
+          'PAGE $currentPage LOADED: ${pageCategories.length}',
+        );
+
+        currentPage++;
+      } while (currentPage <= totalPages);
+
+      // Remove duplicate categories if any.
+      final uniqueCategories = <String, KaamdarCategory>{};
+
+      for (final category in allCategories) {
+        uniqueCategories[category.id] = category;
+      }
+
+      final result = uniqueCategories.values.toList();
+
+      debugPrint('TOTAL CATEGORIES LOADED: ${result.length}');
+
+      return result;
+    } on TimeoutException {
+      debugPrint('CATEGORIES API TIMEOUT');
+      throw Exception('Categories API ne 200 seconds mein response nahi diya.');
+    } catch (e) {
+      debugPrint('CATEGORIES API ERROR: $e');
+      rethrow;
+    }
   }
 }

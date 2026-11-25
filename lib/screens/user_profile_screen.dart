@@ -10,6 +10,9 @@ import '../routes/app_routes.dart';
 import '../services/auth_api_service.dart';
 import '../services/user_session.dart';
 import 'address_screens.dart';
+import 'refer_earn_screen.dart';
+import 'notification_screen.dart';
+import 'settings_screen.dart';
 import '../widgets/provider_bottom_nav.dart';
 
 class UserProfileScreen extends StatefulWidget {
@@ -28,8 +31,8 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
   static const Color canvas = Color(0xFFF7F9FC);
 
   // Backend has supplied different LAN hosts for these endpoints.
-  static final Uri _avatarUri = Uri.parse('http://192.168.1.4:4000/api/v1/auth');
-  static final Uri _profileUri = Uri.parse('http://192.168.1.4:4000/api/v1/auth/updateProfileController');
+  static final Uri _avatarUri = Uri.parse('http://192.168.1.7:4000/api/v1/auth');
+  static final Uri _profileUri = Uri.parse('http://192.168.1.7:4000/api/v1/auth/updateProfileController');
 
   final ImagePicker _picker = ImagePicker();
   Map<String, dynamic> user = {};
@@ -546,6 +549,54 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
                       ),
                     ),
                   ),
+                  const SizedBox(height: 22),
+                  const _SectionHeading(title: 'More'),
+                  const SizedBox(height: 10),
+                  Container(
+                    decoration: BoxDecoration(
+                      color: Colors.white,
+                      borderRadius: BorderRadius.circular(18),
+                    ),
+                    child: Column(
+                      children: [
+                        _profileActionTile(
+                          icon: Icons.card_giftcard_rounded,
+                          title: 'Refer & Earn',
+                          subtitle: 'Invite friends and earn rewards',
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const ReferEarnScreen(),
+                            ),
+                          ),
+                        ),
+                        const Divider(height: 1, indent: 68, endIndent: 14),
+                        _profileActionTile(
+                          icon: Icons.notifications_active_rounded,
+                          title: 'Notifications',
+                          subtitle: 'View your latest notifications',
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const NotificationScreen(),
+                            ),
+                          ),
+                        ),
+                        const Divider(height: 1, indent: 68, endIndent: 14),
+                        _profileActionTile(
+                          icon: Icons.settings_rounded,
+                          title: 'Settings',
+                          subtitle: 'Manage app preferences and support',
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const SettingsScreen(),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 18),
                   OutlinedButton.icon(
                     onPressed: loggingOut ? null : _logout,
@@ -564,6 +615,26 @@ class _UserProfileScreenState extends State<UserProfileScreen> {
       ),
     );
   }
+
+  Widget _profileActionTile({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) => ListTile(
+        onTap: onTap,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        leading: _leadingIcon(icon),
+        title: Text(
+          title,
+          style: const TextStyle(color: navy, fontSize: 14, fontWeight: FontWeight.w700),
+        ),
+        subtitle: Text(
+          subtitle,
+          style: const TextStyle(color: Color(0xFF667085), fontSize: 11),
+        ),
+        trailing: const Icon(Icons.chevron_right_rounded, color: blue),
+      );
 
   Widget _detailTile(IconData icon, String title, String value) => ListTile(
         contentPadding: EdgeInsets.zero,
