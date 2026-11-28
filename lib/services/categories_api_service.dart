@@ -1,4 +1,3 @@
-
 import 'dart:async';
 import 'dart:convert';
 
@@ -11,10 +10,60 @@ import '../widgets/home_category_section.dart';
 class CategoriesApiService {
   CategoriesApiService._();
 
+  // No is_active filter: fetch all categories, including inactive ones.
   static const String _endpoint =
-      'http://192.168.1.7:4000/api/v1/admin/categories?is_active=true';
+      'http://192.168.1.7:4000/api/v1/admin/categories';
 
+  static const int _pageSize = 10;
   static const Duration _timeout = Duration(seconds: 200);
+
+  static int? _readInt(dynamic value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    return int.tryParse(value?.toString() ?? '');
+  }
+
+  static int? _readTotalPages(Map<dynamic, dynamic> decoded,
+      Map<dynamic, dynamic> data) {
+    final candidates = <dynamic>[
+      if (data['pagination'] is Map)
+        (data['pagination'] as Map)['total_pages'],
+      if (data['pagination'] is Map)
+        (data['pagination'] as Map)['totalPages'],
+      if (data['pagination'] is Map)
+        (data['pagination'] as Map)['pages'],
+      if (decoded['pagination'] is Map)
+        (decoded['pagination'] as Map)['total_pages'],
+      if (decoded['pagination'] is Map)
+        (decoded['pagination'] as Map)['totalPages'],
+      if (data['meta'] is Map) (data['meta'] as Map)['totalPages'],
+      if (data['meta'] is Map) (data['meta'] as Map)['total_pages'],
+    ];
+
+    for (final value in candidates) {
+      final parsed = _readInt(value);
+      if (parsed != null && parsed > 0) return parsed;
+    }
+
+    // Some APIs return total item count instead of total page count.
+    final totalItemsCandidates = <dynamic>[
+      if (data['pagination'] is Map)
+        (data['pagination'] as Map)['total'],
+      if (data['pagination'] is Map)
+        (data['pagination'] as Map)['totalItems'],
+      if (data['meta'] is Map) (data['meta'] as Map)['total'],
+      data['total'],
+    ];
+
+    for (final value in totalItemsCandidates) {
+      final totalItems = _readInt(value);
+      if (totalItems != null && totalItems >= 0) {
+        return (totalItems / _pageSize).ceil().clamp(1, 1 << 30);
+      }
+    }
+
+    return null;
+  }
 
   static Future<List<KaamdarCategory>> getAllCategories() async {
     final token = await AuthApiService.getAccessToken();
@@ -24,38 +73,38 @@ class CategoriesApiService {
     }
 
     try {
-      final List<KaamdarCategory> allCategories = [];
+      final allCategories = <KaamdarCategory>[];
+      var currentPage = 1;
+      int? totalPages;
+      var hasMorePages = true;
 
-      int currentPage = 1;
-      int totalPages = 1;
+      // Safety guard prevents an accidental infinite pagination loop.
+      const maxPages = 500;
 
-      do {
+      while (hasMorePages && currentPage <= maxPages) {
         final uri = Uri.parse(_endpoint).replace(
           queryParameters: {
             'page': currentPage.toString(),
-            'limit': '10',
+            'limit': _pageSize.toString(),
           },
         );
 
-        debugPrint('FETCHING CATEGORY PAGE: $currentPage');
+        debugPrint('FETCHING CATEGORY PAGE: $currentPage | $uri');
 
-        final response = await http
-            .get(
-              uri,
-              headers: {
-                'Accept': 'application/json',
-                'Content-Type': 'application/json',
-                'accesstoken': token,
-                'Authorization': 'Bearer $token',
-                'x-access-token': token,
-              },
-            )
-            .timeout(_timeout);
+        final response = await http.get(
+          uri,
+          headers: {
+            'Accept': 'application/json',
+            'Content-Type': 'application/json',
+            'accesstoken': token,
+            'Authorization': 'Bearer $token',
+            'x-access-token': token,
+          },
+        ).timeout(_timeout);
 
-        debugPrint('STATUS: ${response.statusCode}');
+        debugPrint('CATEGORY PAGE $currentPage STATUS: ${response.statusCode}');
 
-        final dynamic body;
-
+        dynamic body;
         try {
           body = jsonDecode(response.body);
         } on FormatException {
@@ -68,41 +117,33 @@ class CategoriesApiService {
 
         final decoded = Map<String, dynamic>.from(body);
 
-        if (response.statusCode < 200 ||
-            response.statusCode >= 300) {
+        if (response.statusCode < 200 || response.statusCode >= 300) {
           throw Exception(
             'HTTP ${response.statusCode}: '
             '${decoded['message'] ?? 'Categories fetch failed.'}',
           );
         }
 
-        if (decoded['success'] != true) {
+        if (decoded['success'] == false) {
           throw Exception(
-            decoded['message']?.toString() ??
-                'Categories fetch failed.',
+            decoded['message']?.toString() ?? 'Categories fetch failed.',
           );
         }
 
-        final data = decoded['data'];
-
-        if (data is! Map) {
+        final dynamic rawData = decoded['data'];
+        if (rawData is! Map) {
           throw Exception('Invalid categories data.');
         }
 
-        final rawCategories = data['categories'];
+        final data = Map<dynamic, dynamic>.from(rawData);
+        final dynamic rawCategories =
+            data['categories'] ?? data['data'] ?? decoded['categories'];
 
         if (rawCategories is! List) {
           throw Exception('Response mein categories list nahi mili.');
         }
 
-        final pagination = data['pagination'];
-
-        if (pagination is Map) {
-          totalPages = int.tryParse(
-                '${pagination['total_pages'] ?? 1}',
-              ) ??
-              1;
-        }
+        totalPages ??= _readTotalPages(decoded, data);
 
         final pageCategories = rawCategories
             .whereType<Map>()
@@ -117,22 +158,34 @@ class CategoriesApiService {
         allCategories.addAll(pageCategories);
 
         debugPrint(
-          'PAGE $currentPage LOADED: ${pageCategories.length}',
+          'CATEGORY PAGE $currentPage LOADED: ${pageCategories.length}'
+          ' | TOTAL SO FAR: ${allCategories.length}'
+          ' | TOTAL PAGES: ${totalPages ?? 'not supplied'}',
         );
 
+        // Keep paging if the current page is full, even if the API's
+        // total_pages value is missing or incorrect. The next empty/short
+        // page safely terminates the loop.
+        hasMorePages = (totalPages != null && currentPage < totalPages!) ||
+            pageCategories.length == _pageSize;
+
+        // Empty page means there are no more records, even if metadata is wrong.
+        if (pageCategories.isEmpty) {
+          hasMorePages = false;
+        }
+
         currentPage++;
-      } while (currentPage <= totalPages);
+      }
 
-      // Remove duplicate categories if any.
       final uniqueCategories = <String, KaamdarCategory>{};
-
       for (final category in allCategories) {
         uniqueCategories[category.id] = category;
       }
 
-      final result = uniqueCategories.values.toList();
+      final result = uniqueCategories.values.toList()
+        ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
 
-      debugPrint('TOTAL CATEGORIES LOADED: ${result.length}');
+      debugPrint('TOTAL UNIQUE CATEGORIES LOADED: ${result.length}');
 
       return result;
     } on TimeoutException {

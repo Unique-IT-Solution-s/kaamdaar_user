@@ -34,16 +34,48 @@ class KaamdarCategory {
 
   factory KaamdarCategory.fromJson(Map<String, dynamic> json) {
     final name = (json['category_name'] ?? 'Service').toString();
-    final iconName = (json['icon'] ?? '').toString();
-    final image = json['image'];
-    final imageUrl = image is Map ? image['url']?.toString() : null;
+    final rawIcon = json['icon'];
+
+    // Backend may send icon as a URL string or as an object containing url.
+    String? extractUrl(dynamic value) {
+      if (value is String) {
+        final candidate = value.trim();
+        if (candidate.startsWith('https://') || candidate.startsWith('http://')) {
+          return candidate;
+        }
+      }
+
+      if (value is Map) {
+        final candidate = value['url'] ??
+            value['secure_url'] ??
+            value['image_url'] ??
+            value['src'];
+        if (candidate is String && candidate.trim().isNotEmpty) {
+          return candidate.trim();
+        }
+      }
+      return null;
+    }
+
+    // Prefer the backend category icon; then category image fields.
+    final imageUrl = extractUrl(rawIcon) ??
+        extractUrl(json['icon_url']) ??
+        extractUrl(json['image']) ??
+        extractUrl(json['image_url']);
+
+    // Keep a readable icon name for the existing MaterialIcon fallback.
+    final iconName = rawIcon is String
+        ? rawIcon
+        : rawIcon is Map
+            ? (rawIcon['name'] ?? rawIcon['icon'] ?? '').toString()
+            : '';
     final iconAndColor = _categoryIcon(iconName, name);
 
     return KaamdarCategory(
-      id: (json['_id'] ?? '').toString(),
+      id: (json['_id'] ?? json['id'] ?? '').toString(),
       name: name,
       description: json['description']?.toString(),
-      imageUrl: (imageUrl == null || imageUrl.trim().isEmpty) ? null : imageUrl.trim(),
+      imageUrl: imageUrl,
       iconName: iconName,
       isActive: json['is_active'] == true,
       isFeatured: json['is_featured'] == true,

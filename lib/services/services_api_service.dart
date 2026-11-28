@@ -80,13 +80,13 @@ class KaamdarService {
   double get priceInRupees => basePrice / 100;
 }
 
+
 class ServicesApiService {
   ServicesApiService._();
 
   static const String _endpoint =
       'http://192.168.1.7:4000/api/v1/admin/services/getAllServices';
   static const Duration _timeout = Duration(seconds: 200);
-
   static Future<List<KaamdarService>> getAllServices() async {
     final token = await AuthApiService.getAccessToken();
     if (token == null || token.trim().isEmpty) {
@@ -117,11 +117,17 @@ class ServicesApiService {
             )
             .timeout(_timeout);
 
+        debugPrint('SERVICES API URL: $uri');
+        debugPrint('SERVICES API STATUS: ${response.statusCode}');
+        debugPrint('SERVICES API BODY: ${response.body}');
+
         final dynamic decodedBody;
         try {
           decodedBody = jsonDecode(response.body);
         } on FormatException {
-          throw Exception('Server se valid JSON response nahi mila.');
+          throw Exception(
+            'Services API HTTP ${response.statusCode}: invalid response: ${response.body}',
+          );
         }
 
         if (decodedBody is! Map) {

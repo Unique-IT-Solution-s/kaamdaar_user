@@ -3,11 +3,13 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 import 'booking_screen.dart';
+import 'sub_service_detail_screen.dart';
 import 'user_profile_screen.dart';
 import '../services/user_session.dart';
 import '../services/auth_api_service.dart';
 import '../services/categories_api_service.dart';
 import '../services/services_api_service.dart';
+import '../services/sub_services_api_service.dart';
 import '../widgets/provider_bottom_nav.dart';
 import '../app_theme.dart';
 import '../routes/app_routes.dart';
@@ -36,7 +38,34 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _servicesLoading = false;
   bool _servicesLoaded = false;
   String? _servicesError;
+  List<KaamdarSubService> _subServices = [];
+  bool _subServicesLoading = false;
+  String? _subServicesError;
+  String? _expandedServiceId;
+  final Map<String, List<KaamdarSubService>> _categorySubServicesCache = {};
+  String? _loadedSubServicesCategoryId;
+  final ScrollController _categoryScrollController = ScrollController();
+  final Map<String, GlobalKey> _categoryTabKeys = {};
 
+  @override
+  void dispose() {
+    _categoryScrollController.dispose();
+    super.dispose();
+  }
+
+  void _scrollCategoryIntoView(String key) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final tabContext = _categoryTabKeys[key]?.currentContext;
+      if (tabContext == null) return;
+      Scrollable.ensureVisible(
+        tabContext,
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOutCubic,
+        alignment: 0.5,
+        alignmentPolicy: ScrollPositionAlignmentPolicy.explicit,
+      );
+    });
+  }
 
   @override
   void initState() {
@@ -403,38 +432,47 @@ class _HomeScreenState extends State<HomeScreen> {
     _openServiceDetail(service);
   }
 
-// Select a category on the SAME Home screen. No Navigator.push here.
-void _openServiceDetail(KaamdarCategory service) {
-    setState(() => _selectedCategoryId = service.id);
-    if (!_servicesLoaded && !_servicesLoading) {
-      _loadServices();
+// Select a category on the SAME Home screen.
+  // Category select karte hi us category ki saari sub-services ek hi API call mein load hoti hain.
+  void _openServiceDetail(KaamdarCategory category) {
+    setState(() {
+      _selectedCategoryId = category.id;
+      _subServices = _categorySubServicesCache[category.id] ?? [];
+      _loadedSubServicesCategoryId = _categorySubServicesCache.containsKey(category.id)
+          ? category.id
+          : null;
+      _subServicesError = null;
+      _subServicesLoading = !_categorySubServicesCache.containsKey(category.id);
+    });
+    _scrollCategoryIntoView(category.id);
+    if (!_categorySubServicesCache.containsKey(category.id)) {
+      _loadCategorySubServices(category.id);
     }
   }
 
-  Future<void> _loadServices() async {
+  Future<void> _loadCategorySubServices(String categoryId) async {
+    if (categoryId.trim().isEmpty) return;
     setState(() {
-      _servicesLoading = true;
-      _servicesError = null;
+      _subServicesLoading = true;
+      _subServicesError = null;
     });
     try {
-      final services = await ServicesApiService.getAllServices();
-      if (!mounted) return;
+      final items = await SubServicesApiService.getAllSubServicesByCategory(categoryId);
+      if (!mounted || _selectedCategoryId != categoryId) return;
       setState(() {
-        _services = services.where((service) => service.isActive).toList();
-        _servicesLoaded = true;
-        _servicesLoading = false;
+        _subServices = items;
+        _categorySubServicesCache[categoryId] = items;
+        _loadedSubServicesCategoryId = categoryId;
+        _subServicesLoading = false;
       });
     } catch (e) {
-      debugPrint('Services load failed: $e');
-      if (!mounted) return;
+      if (!mounted || _selectedCategoryId != categoryId) return;
       setState(() {
-        _servicesError = e.toString().replaceFirst('Exception: ', '');
-        _servicesLoading = false;
+        _subServicesError = e.toString().replaceFirst('Exception: ', '');
+        _subServicesLoading = false;
       });
     }
   }
-
-
 
   Widget _categoryThumbnail(
     KaamdarCategory category, {
@@ -504,20 +542,20 @@ void _openServiceDetail(KaamdarCategory service) {
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
                 slivers: [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding:
-                          EdgeInsets.fromLTRB(20 * s, 26 * s, 20 * s, 12 * s),
-                      child: Text(
-                        'Our Services',
-                        style: TextStyle(
-                          fontSize: 19 * s,
-                          fontWeight: FontWeight.w700,
-                          color: KaamdarColors.navy,
+                  if (_selectedCategoryId == null)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(18 * s, 18 * s, 18 * s, 8 * s),
+                        child: Text(
+                          'Our Services',
+                          style: TextStyle(
+                            fontSize: 18 * s,
+                            fontWeight: FontWeight.w700,
+                            color: KaamdarColors.navy,
+                          ),
                         ),
                       ),
                     ),
-                  ),
                   SliverToBoxAdapter(
                     child: _categoriesLoading
                         ? const Padding(
@@ -578,44 +616,99 @@ void _openServiceDetail(KaamdarCategory service) {
   }
 
   Widget _buildCategoryServices(double s) {
-    final matches = _categories.where((c) => c.id == _selectedCategoryId);
-    if (matches.isEmpty) return const SizedBox.shrink();
-    final category = matches.first;
-
-    if (_servicesLoading) {
+    if (_subServicesLoading) {
       return const Padding(
-        padding: EdgeInsets.symmetric(vertical: 36),
+        padding: EdgeInsets.symmetric(vertical: 34),
         child: Center(child: CircularProgressIndicator(color: KaamdarColors.blue)),
       );
     }
-    if (_servicesError != null) {
+    if (_subServicesError != null) {
       return Padding(
-        padding: EdgeInsets.all(20 * s),
-        child: Column(
-          children: [
-            Text(_servicesError!, textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.blueGrey)),
-            const SizedBox(height: 10),
-            OutlinedButton.icon(
-              onPressed: _loadServices,
-              icon: const Icon(Icons.refresh_rounded),
-              label: const Text('Try Again'),
-            ),
-          ],
+        padding: EdgeInsets.all(18 * s),
+        child: Column(children: [
+          Text(_subServicesError!, textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.blueGrey)),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: _selectedCategoryId == null
+                ? null
+                : () => _loadCategorySubServices(_selectedCategoryId!),
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Try Again'),
+          ),
+        ]),
+      );
+    }
+
+    final query = _searchQuery.trim().toLowerCase();
+    final visibleItems = _subServices.where((item) =>
+      '${item.name} ${item.tagline} ${item.description} ${item.parentServiceName}'
+          .toLowerCase().contains(query)
+    ).toList()..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+
+    if (visibleItems.isEmpty) {
+      return Padding(
+        padding: EdgeInsets.symmetric(vertical: 30 * s),
+        child: Center(
+          child: Text('No services found in this category.',
+              style: TextStyle(color: Colors.blueGrey.shade500, fontSize: 13 * s)),
         ),
       );
     }
 
-    final categoryServices = _services.where((service) =>
-      service.categoryId == category.id &&
-      ('${service.name} ${service.shortDescription} ${service.description}')
-          .toLowerCase().contains(_searchQuery.toLowerCase())
-    ).toList();
+    return Padding(
+      padding: EdgeInsets.fromLTRB(12 * s, 2 * s, 12 * s, 22 * s),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(3 * s, 0, 3 * s, 5 * s),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Available Services',
+                    style: TextStyle(fontSize: 17 * s, fontWeight: FontWeight.w800, color: KaamdarColors.navy),
+                  ),
+                ),
+                Text('${visibleItems.length} services',
+                    style: TextStyle(fontSize: 11 * s, color: Colors.blueGrey.shade500)),
+              ],
+            ),
+          ),
+          GridView.builder(
+            padding: EdgeInsets.zero,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            itemCount: visibleItems.length,
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 3,
+              crossAxisSpacing: 9 * s,
+              mainAxisSpacing: 11 * s,
+              mainAxisExtent: 174 * s,
+            ),
+            itemBuilder: (context, index) => _CategorySubServiceCard(
+              item: visibleItems[index],
+              scale: s,
+              onTap: () => _showSubServiceDetails(context, visibleItems[index], s),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
-    return _BackendCategoryServices(
-      category: category,
-      services: categoryServices,
-      scale: s,
+  void _showSubServiceDetails(
+    BuildContext context,
+    KaamdarSubService item,
+    double s,
+  ) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => SubServiceDetailScreen(
+          subService: item,
+        ),
+      ),
     );
   }
 
@@ -624,86 +717,92 @@ void _openServiceDetail(KaamdarCategory service) {
     final selectedId = _selectedCategoryId;
 
     Widget tab({
+      required String tabKey,
       required String label,
-      required IconData icon,
+      required Widget iconWidget,
       required bool selected,
       required VoidCallback onTap,
     }) {
-      return InkWell(
-        onTap: onTap,
-        child: SizedBox(
-          width: 76 * s,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: 25 * s,
-                color: selected
-                    ? KaamdarColors.navy
-                    : const Color(0xFF555555),
-              ),
-              SizedBox(height: 5 * s),
-              Padding(
-                padding: EdgeInsets.symmetric(horizontal: 3 * s),
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 11.5 * s,
-                    height: 1.1,
-                    color: selected
-                        ? KaamdarColors.navy
-                        : const Color(0xFF444444),
-                    fontWeight:
-                        selected ? FontWeight.w700 : FontWeight.w500,
+      final key = _categoryTabKeys.putIfAbsent(tabKey, () => GlobalKey());
+      return SizedBox(
+        key: key,
+        width: 72 * s,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                SizedBox(width: 23 * s, height: 23 * s, child: iconWidget),
+                SizedBox(height: 4 * s),
+                Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 3 * s),
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 10.5 * s,
+                      height: 1.1,
+                      color: selected ? KaamdarColors.navy : const Color(0xFF718096),
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    ),
                   ),
                 ),
-              ),
-              const Spacer(),
-              Container(
-                height: 3 * s,
-                width: 58 * s,
-                decoration: BoxDecoration(
-                  color: selected
-                      ? KaamdarColors.navy
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.vertical(
-                    top: Radius.circular(4 * s),
+                const Spacer(),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  height: 2.5 * s,
+                  width: selected ? 46 * s : 0,
+                  decoration: BoxDecoration(
+                    color: KaamdarColors.navy,
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(4 * s)),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );
     }
 
     return Container(
-      height: 76 * s,
+      height: 68 * s,
       decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(
-          bottom: BorderSide(color: Color(0xFFE6E6E6), width: 0.8),
-        ),
+        border: Border(bottom: BorderSide(color: Color(0xFFE9EEF4), width: 0.8)),
       ),
       child: SingleChildScrollView(
+        controller: _categoryScrollController,
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
         child: Row(
           children: [
             tab(
+              tabKey: 'all',
               label: 'All',
-              icon: Icons.grid_view_rounded,
+              iconWidget: Icon(
+                Icons.grid_view_rounded,
+                size: 23 * s,
+                color: selectedId == null ? KaamdarColors.navy : const Color(0xFF718096),
+              ),
               selected: selectedId == null,
-              onTap: () => setState(() => _selectedCategoryId = null),
+              onTap: () {
+                setState(() {
+                  _selectedCategoryId = null;
+                  _expandedServiceId = null;
+                  _subServices = [];
+                });
+                _scrollCategoryIntoView('all');
+              },
             ),
             ..._categories.map(
               (category) => tab(
+                tabKey: category.id,
                 label: category.name,
-                icon: category.icon,
+                iconWidget: _categoryThumbnail(category, width: 23 * s, height: 23 * s),
                 selected: selectedId == category.id,
                 onTap: () => _openServiceDetail(category),
               ),
@@ -903,109 +1002,119 @@ void _openServiceDetail(KaamdarCategory service) {
 
 
 
-
-/// Renders only service records returned by the services API.
-class _BackendCategoryServices extends StatelessWidget {
-  final KaamdarCategory category;
-  final List<KaamdarService> services;
+/// Compact 3-column Blinkit-inspired card for category-level services.
+class _CategorySubServiceCard extends StatelessWidget {
+  final KaamdarSubService item;
   final double scale;
+  final VoidCallback onTap;
 
-  const _BackendCategoryServices({
-    required this.category,
-    required this.services,
+  const _CategorySubServiceCard({
+    required this.item,
     required this.scale,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.fromLTRB(16 * scale, 0, 16 * scale, 24 * scale),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '${category.name} Services',
-            style: TextStyle(
-              color: const Color(0xFF0B1F3A),
-              fontSize: 18 * scale,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          SizedBox(height: 12 * scale),
-          if (services.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(
-                child: Text('No active services found for this category.'),
+    final price = item.priceInRupees;
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(14 * scale),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14 * scale),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(14 * scale),
+            border: Border.all(color: const Color(0xFFE7EDF3)),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(0xFF0B1F3A).withOpacity(0.045),
+                blurRadius: 7 * scale,
+                offset: Offset(0, 2 * scale),
               ),
-            )
-          else
-            ...services.map((service) => Padding(
-              padding: EdgeInsets.only(bottom: 10 * scale),
-              child: Material(
-                color: const Color(0xFFF7F9FC),
-                borderRadius: BorderRadius.circular(14 * scale),
-                child: Padding(
-                  padding: EdgeInsets.all(12 * scale),
-                  child: Row(
-                    children: [
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(10 * scale),
-                        child: SizedBox(
-                          width: 68 * scale,
-                          height: 68 * scale,
-                          child: service.imageUrl != null && service.imageUrl!.isNotEmpty
-                              ? Image.network(
-                                  service.imageUrl!,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => Container(
-                                    color: const Color(0xFFDCEAF7),
-                                    child: Icon(category.icon, color: category.color),
-                                  ),
-                                )
-                              : Container(
-                                  color: const Color(0xFFDCEAF7),
-                                  child: Icon(category.icon, color: category.color),
-                                ),
-                        ),
-                      ),
-                      SizedBox(width: 12 * scale),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(service.name,
-                              style: TextStyle(fontSize: 14 * scale, fontWeight: FontWeight.w700)),
-                            if (service.shortDescription.isNotEmpty) ...[
-                              SizedBox(height: 4 * scale),
-                              Text(service.shortDescription,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(fontSize: 11.5 * scale, color: Colors.black54)),
-                            ],
-                            if (service.estimatedDurationMinutes > 0) ...[
-                              SizedBox(height: 4 * scale),
-                              Text('${service.estimatedDurationMinutes} min',
-                                style: TextStyle(fontSize: 11 * scale, color: Colors.blueGrey.shade600)),
-                            ],
-                          ],
-                        ),
-                      ),
-                      SizedBox(width: 8 * scale),
-                      Text(
-                        '₹${service.priceInRupees.toStringAsFixed(service.priceInRupees % 1 == 0 ? 0 : 2)}',
-                        style: TextStyle(
+            ],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Container(
+                  width: double.infinity,
+                  color: const Color(0xFFF3F7FB),
+                  padding: EdgeInsets.all(7 * scale),
+                  child: item.imageUrl != null && item.imageUrl!.isNotEmpty
+                      ? Image.network(
+                          item.imageUrl!,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => Icon(
+                            Icons.home_repair_service_rounded,
+                            size: 34 * scale,
+                            color: const Color(0xFF1261A0),
+                          ),
+                        )
+                      : Icon(
+                          Icons.home_repair_service_rounded,
+                          size: 34 * scale,
                           color: const Color(0xFF1261A0),
-                          fontWeight: FontWeight.w800,
-                          fontSize: 14 * scale,
                         ),
-                      ),
-                    ],
-                  ),
                 ),
               ),
-            )),
-        ],
+              Padding(
+                padding: EdgeInsets.fromLTRB(7 * scale, 7 * scale, 7 * scale, 7 * scale),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 10.5 * scale,
+                        height: 1.15,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF172B45),
+                      ),
+                    ),
+                    SizedBox(height: 4 * scale),
+                    Text(
+                      price > 0
+                          ? '₹${price.toStringAsFixed(price % 1 == 0 ? 0 : 2)}'
+                          : 'Price on request',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12 * scale,
+                        fontWeight: FontWeight.w800,
+                        color: const Color(0xFF1261A0),
+                      ),
+                    ),
+                    SizedBox(height: 5 * scale),
+                    Container(
+                      width: double.infinity,
+                      padding: EdgeInsets.symmetric(vertical: 5 * scale),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEAF3FB),
+                        borderRadius: BorderRadius.circular(7 * scale),
+                      ),
+                      child: Text(
+                        'VIEW DETAILS',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 8 * scale,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.2,
+                          color: const Color(0xFF1261A0),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
