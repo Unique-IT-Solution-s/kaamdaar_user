@@ -4,7 +4,7 @@ import 'package:flutter/services.dart';
 import '../app_theme.dart';
 import '../services/sub_services_api_service.dart';
 
-/// Service details screen backed by the real sub-services API.
+/// Service details screen backed by sub-services for the selected service.
 ///
 /// Keep the existing constructor parameters so existing HomeScreen navigation
 /// can continue to open this screen without changing every call site.
@@ -14,7 +14,8 @@ class ServiceDetailScreen extends StatefulWidget {
   final Color serviceColor;
   final String? serviceImage;
   final String? serviceImageUrl;
-  final String? categoryId;
+  final String? categoryId; // Legacy parameter; no longer used for sub-service lookup.
+  final String? serviceId;
   final String? categoryDescription;
 
   const ServiceDetailScreen({
@@ -25,6 +26,7 @@ class ServiceDetailScreen extends StatefulWidget {
     this.serviceImage,
     this.serviceImageUrl,
     this.categoryId,
+    this.serviceId,
     this.categoryDescription,
   });
 
@@ -45,12 +47,12 @@ class _ServiceDetailScreenState extends State<ServiceDetailScreen> {
   }
 
   Future<void> _loadSubServices() async {
-    final categoryId = widget.categoryId?.trim();
+    final serviceId = widget.serviceId?.trim();
 
-    if (categoryId == null || categoryId.isEmpty) {
+    if (serviceId == null || serviceId.isEmpty) {
       setState(() {
         _loading = false;
-        _error = 'Category ID is missing. Open this screen from a category.';
+        _error = 'Service ID is missing. Open this screen after selecting a service.';
       });
       return;
     }
@@ -62,7 +64,7 @@ class _ServiceDetailScreenState extends State<ServiceDetailScreen> {
 
     try {
       final items =
-          await SubServicesApiService.getAllSubServicesByCategory(categoryId);
+          await SubServicesApiService.getAllSubServices(serviceId);
 
       if (!mounted) return;
 

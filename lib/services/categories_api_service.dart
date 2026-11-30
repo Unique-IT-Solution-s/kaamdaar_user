@@ -12,7 +12,7 @@ class CategoriesApiService {
 
   // No is_active filter: fetch all categories, including inactive ones.
   static const String _endpoint =
-      'http://192.168.1.7:4000/api/v1/admin/categories';
+      'http://192.168.1.20:4000/api/v1/admin/categories';
 
   static const int _pageSize = 10;
   static const Duration _timeout = Duration(seconds: 200);

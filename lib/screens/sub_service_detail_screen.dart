@@ -1,369 +1,253 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
+import 'dart:convert';
 
-import '../services/sub_services_api_service.dart';
+import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 
-/// Professional detail page for a backend sub-service.
-/// Pass [onBuyNow] to connect the CTA to the real booking flow.
-class SubServiceDetailScreen extends StatelessWidget {
-  final KaamdarSubService subService;
-  final VoidCallback? onBuyNow;
+import '../services/auth_api_service.dart';
 
-  const SubServiceDetailScreen({
-    super.key,
-    required this.subService,
-    this.onBuyNow,
+class KaamdarSubService {
+  final String id;
+  final String serviceId;
+  final String name;
+  final String description;
+  final String? imageUrl;
+  final bool isActive;
+  final int sortOrder;
+
+  // Optional fields used by the category listing and detail screens.
+  // Defaults preserve compatibility with older constructors/call sites.
+  final String tagline;
+  final num basePrice;
+  final String currency;
+  final int estimatedDurationMinutes;
+  final String unit;
+  final String parentServiceName;
+
+  const KaamdarSubService({
+    required this.id,
+    required this.serviceId,
+    required this.name,
+    required this.description,
+    required this.imageUrl,
+    required this.isActive,
+    required this.sortOrder,
+    this.tagline = '',
+    this.basePrice = 0,
+    this.currency = 'INR',
+    this.estimatedDurationMinutes = 0,
+    this.unit = '',
+    this.parentServiceName = '',
   });
 
-  static const Color _navy = Color(0xFF0B1F3A);
-  static const Color _blue = Color(0xFF1261A0);
-  static const Color _orange = Color(0xFFFF7A00);
-  static const Color _muted = Color(0xFF64748B);
-  static const Color _surface = Color(0xFFF5F8FC);
+  /// API stores base_price in paise (e.g. 49900 = ₹499).
+  num get priceInRupees => basePrice / 100;
 
-  String get _price {
-    if (subService.basePrice <= 0) return 'Price on request';
-    return '₹${subService.priceInRupees.toStringAsFixed(0)}';
-  }
+  factory KaamdarSubService.fromJson(Map<String, dynamic> json) {
+    final image = json['image'];
+    final rawUrl = image is Map ? image['url'] : null;
+    final url = rawUrl?.toString().trim();
 
-  @override
-  Widget build(BuildContext context) {
-    final media = MediaQuery.sizeOf(context);
-    final bottomInset = MediaQuery.paddingOf(context).bottom;
+    final pricing = json['pricing'];
+    final pricingMap = pricing is Map
+        ? Map<String, dynamic>.from(pricing)
+        : <String, dynamic>{};
 
-    return Scaffold(
-      backgroundColor: Colors.white,
-      body: CustomScrollView(
-        slivers: [
-          SliverAppBar(
-            pinned: true,
-            elevation: 0,
-            backgroundColor: Colors.white,
-            surfaceTintColor: Colors.white,
-            leading: IconButton(
-              onPressed: () => Navigator.maybePop(context),
-              icon: const Icon(Icons.arrow_back_rounded, color: _navy),
-            ),
-            title: const Text(
-              'Service Details',
-              style: TextStyle(
-                color: _navy,
-                fontSize: 17,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            centerTitle: true,
-          ),
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 8, 18, 24),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _heroImage(media.width),
-                  const SizedBox(height: 22),
-                  if (subService.parentServiceName.trim().isNotEmpty)
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 11,
-                        vertical: 7,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEAF3FB),
-                        borderRadius: BorderRadius.circular(30),
-                      ),
-                      child: Text(
-                        subService.parentServiceName,
-                        style: const TextStyle(
-                          color: _blue,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  const SizedBox(height: 11),
-                  Text(
-                    subService.name,
-                    style: const TextStyle(
-                      color: _navy,
-                      fontSize: 25,
-                      height: 1.2,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  if (subService.tagline.trim().isNotEmpty) ...[
-                    const SizedBox(height: 7),
-                    Text(
-                      subService.tagline,
-                      style: const TextStyle(
-                        color: _muted,
-                        fontSize: 14,
-                        height: 1.45,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 18),
-                  _pricePanel(),
-                  const SizedBox(height: 22),
-                  const Text(
-                    'About this service',
-                    style: TextStyle(
-                      color: _navy,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 9),
-                  Text(
-                    subService.description.trim().isNotEmpty
-                        ? subService.description
-                        : 'Service details will be updated soon.',
-                    style: const TextStyle(
-                      color: Color(0xFF526176),
-                      fontSize: 14,
-                      height: 1.65,
-                    ),
-                  ),
-                  const SizedBox(height: 22),
-                  const Text(
-                    'Service information',
-                    style: TextStyle(
-                      color: _navy,
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  _infoRow(
-                    Icons.schedule_rounded,
-                    'Estimated time',
-                    subService.estimatedDurationMinutes > 0
-                        ? '${subService.estimatedDurationMinutes} minutes'
-                        : 'To be confirmed',
-                  ),
-                  if (subService.unit.trim().isNotEmpty)
-                    _infoRow(
-                      Icons.straighten_rounded,
-                      'Service unit',
-                      subService.unit,
-                    ),
-                  _infoRow(
-                    Icons.verified_user_outlined,
-                    'Service status',
-                    subService.isActive ? 'Available' : 'Currently inactive',
-                  ),
-                  const SizedBox(height: 18),
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: _surface,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: const Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Icon(Icons.info_outline_rounded,
-                            color: _blue, size: 20),
-                        SizedBox(width: 10),
-                        Expanded(
-                          child: Text(
-                            'Final service scope, availability and any extra charges can be confirmed before booking.',
-                            style: TextStyle(
-                              color: _muted,
-                              fontSize: 12,
-                              height: 1.5,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ],
-      ),
-      bottomNavigationBar: SafeArea(
-        top: false,
-        child: Container(
-          padding: EdgeInsets.fromLTRB(18, 12, 18, 12 + bottomInset * 0),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withOpacity(0.07),
-                blurRadius: 18,
-                offset: const Offset(0, -5),
-              ),
-            ],
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Text(
-                      'Starting from',
-                      style: TextStyle(color: _muted, fontSize: 11),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      _price,
-                      style: const TextStyle(
-                        color: _navy,
-                        fontSize: 21,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                flex: 2,
-                child: SizedBox(
-                  height: 52,
-                  child: ElevatedButton(
-                    onPressed: subService.isActive ? onBuyNow : null,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _orange,
-                      disabledBackgroundColor: const Color(0xFFCBD5E1),
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(15),
-                      ),
-                    ),
-                    child: const Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Text(
-                          'Book Now',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        SizedBox(width: 8),
-                        Icon(Icons.arrow_forward_rounded, size: 18),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+    final service = json['service'];
+    final serviceMap = service is Map
+        ? Map<String, dynamic>.from(service)
+        : <String, dynamic>{};
+
+    final rawPrice = pricingMap['base_price'];
+    final parsedPrice = rawPrice is num
+        ? rawPrice
+        : num.tryParse(rawPrice?.toString() ?? '') ?? 0;
+
+    return KaamdarSubService(
+      id: json['_id']?.toString() ?? '',
+      serviceId: json['service_id']?.toString() ?? '',
+      name: json['subservice_name']?.toString() ?? '',
+      description: json['description']?.toString() ?? '',
+      imageUrl: (url == null || url.isEmpty) ? null : url,
+      isActive: json['is_active'] == true,
+      sortOrder: int.tryParse('${json['sort_order'] ?? 0}') ?? 0,
+      tagline: json['tagline']?.toString() ?? '',
+      basePrice: parsedPrice,
+      currency: pricingMap['currency']?.toString() ?? 'INR',
+      estimatedDurationMinutes:
+          int.tryParse('${json['estimated_duration_minutes'] ?? 0}') ?? 0,
+      unit: json['unit']?.toString() ?? '',
+      parentServiceName: serviceMap['service_name']?.toString() ?? '',
     );
   }
+}
 
-  Widget _heroImage(double screenWidth) {
-    return Container(
-      width: double.infinity,
-      height: (screenWidth * 0.58).clamp(190.0, 250.0),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(24),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: subService.imageUrl != null
-          ? Image.network(
-              subService.imageUrl!,
-              fit: BoxFit.contain,
-              errorBuilder: (_, __, ___) => _imageFallback(),
-            )
-          : _imageFallback(),
-    );
+/// API client dedicated to sub-services.
+/// GET /api/v1/admin/subservices/getAllSubServices?service_id=<serviceId>
+class SubServicesApiService {
+  SubServicesApiService._();
+
+  static const String _endpoint =
+      'http://192.168.1.20:4000/api/v1/admin/subservices/getAllSubServices';
+  static const Duration _timeout = Duration(seconds: 60);
+
+  static Future<List<KaamdarSubService>> getAllSubServices(
+    String serviceId,
+  ) async {
+    if (serviceId.trim().isEmpty) {
+      throw Exception('Service ID missing hai.');
+    }
+
+    final token = await AuthApiService.getAccessToken();
+    if (token == null || token.trim().isEmpty) {
+      throw Exception('Login session token nahi mila. Please login again.');
+    }
+
+    try {
+      final uri = Uri.parse(_endpoint).replace(
+        queryParameters: {'service_id': serviceId.trim()},
+      );
+
+      final response = await http.get(
+        uri,
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'accesstoken': token,
+          'Authorization': 'Bearer $token',
+          'x-access-token': token,
+        },
+      ).timeout(_timeout);
+
+      final dynamic body;
+      try {
+        body = jsonDecode(response.body);
+      } on FormatException {
+        throw Exception('Server se valid sub-services response nahi mila.');
+      }
+
+      if (body is! Map) {
+        throw Exception('Invalid sub-services response format.');
+      }
+      final decoded = Map<String, dynamic>.from(body);
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception(
+          'HTTP ${response.statusCode}: '
+          '${decoded['message'] ?? 'Sub-services fetch failed.'}',
+        );
+      }
+      if (decoded['success'] != true) {
+        throw Exception(
+          decoded['message']?.toString() ?? 'Sub-services fetch failed.',
+        );
+      }
+
+      final data = decoded['data'];
+      if (data is! Map || data['sub_services'] is! List) {
+        throw Exception('Response mein sub_services list nahi mili.');
+      }
+
+      final items = (data['sub_services'] as List)
+          .whereType<Map>()
+          .map((item) => KaamdarSubService.fromJson(
+                Map<String, dynamic>.from(item),
+              ))
+          .where((item) => item.id.isNotEmpty && item.isActive)
+          .toList()
+        ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+
+      debugPrint('SUB-SERVICES LOADED for $serviceId: ${items.length}');
+      return items;
+    } on TimeoutException {
+      throw Exception('Sub-services API timeout ho gayi.');
+    } catch (e) {
+      debugPrint('SUB-SERVICES API ERROR: $e');
+      rethrow;
+    }
   }
 
-  Widget _imageFallback() {
-    return const Center(
-      child: Icon(
-        Icons.home_repair_service_rounded,
-        size: 76,
-        color: Color(0xFF9AAEC3),
-      ),
-    );
+  /// Category-wise endpoint for Home -> Category -> Services.
+  /// Kept separate so existing service-wise screens remain unchanged.
+  static Future<List<KaamdarSubService>> getAllSubServicesByCategory(
+    String categoryId,
+  ) async {
+    final cleanCategoryId = categoryId.trim();
+    if (cleanCategoryId.isEmpty) {
+      throw Exception('Category ID missing hai.');
+    }
+
+    final token = await AuthApiService.getAccessToken();
+    if (token == null || token.trim().isEmpty) {
+      throw Exception('Login session token nahi mila. Please login again.');
+    }
+
+    try {
+      final uri = Uri.parse(_endpoint).replace(
+        queryParameters: {'category_id': cleanCategoryId},
+      );
+
+      final response = await http.get(
+        uri,
+        headers: {
+          'Accept': 'application/json',
+          'Content-Type': 'application/json',
+          'accesstoken': token,
+          'Authorization': 'Bearer $token',
+          'x-access-token': token,
+        },
+      ).timeout(_timeout);
+
+      final dynamic body;
+      try {
+        body = jsonDecode(response.body);
+      } on FormatException {
+        throw Exception('Server se valid sub-services response nahi mila.');
+      }
+
+      if (body is! Map) {
+        throw Exception('Invalid sub-services response format.');
+      }
+      final decoded = Map<String, dynamic>.from(body);
+
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        throw Exception(
+          'HTTP ${response.statusCode}: '
+          '${decoded['message'] ?? 'Sub-services fetch failed.'}',
+        );
+      }
+      if (decoded['success'] != true) {
+        throw Exception(
+          decoded['message']?.toString() ?? 'Sub-services fetch failed.',
+        );
+      }
+
+      final data = decoded['data'];
+      if (data is! Map || data['sub_services'] is! List) {
+        throw Exception('Response mein sub_services list nahi mili.');
+      }
+
+      final items = (data['sub_services'] as List)
+          .whereType<Map>()
+          .map(
+            (item) => KaamdarSubService.fromJson(
+              Map<String, dynamic>.from(item),
+            ),
+          )
+          .where((item) => item.id.isNotEmpty && item.isActive)
+          .toList()
+        ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+
+      debugPrint(
+        'SUB-SERVICES LOADED for category $cleanCategoryId: ${items.length}',
+      );
+      return items;
+    } on TimeoutException {
+      throw Exception('Sub-services API timeout ho gayi.');
+    } catch (e) {
+      debugPrint('CATEGORY SUB-SERVICES API ERROR: $e');
+      rethrow;
+    }
   }
 
-  Widget _pricePanel() {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(17),
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          colors: [Color(0xFF0B1F3A), Color(0xFF164B78)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(19),
-      ),
-      child: Row(
-        children: [
-          const Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'SERVICE PRICE',
-                  style: TextStyle(
-                    color: Color(0xFFBBD1E6),
-                    fontSize: 10,
-                    letterSpacing: 1.1,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-                SizedBox(height: 6),
-              ],
-            ),
-          ),
-          Text(
-            _price,
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 25,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _infoRow(IconData icon, String label, String value) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 9),
-      padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 13),
-      decoration: BoxDecoration(
-        color: _surface,
-        borderRadius: BorderRadius.circular(13),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, color: _blue, size: 20),
-          const SizedBox(width: 11),
-          Expanded(
-            child: Text(
-              label,
-              style: const TextStyle(color: _muted, fontSize: 13),
-            ),
-          ),
-          Flexible(
-            child: Text(
-              value,
-              textAlign: TextAlign.end,
-              style: const TextStyle(
-                color: _navy,
-                fontSize: 13,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
