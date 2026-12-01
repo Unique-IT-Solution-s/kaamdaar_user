@@ -8,6 +8,7 @@ import '../services/user_session.dart';
 import '../services/auth_api_service.dart';
 import '../services/categories_api_service.dart';
 import '../services/sub_services_api_service.dart';
+import '../services/services_api_service.dart';
 import '../widgets/provider_bottom_nav.dart';
 import '../app_theme.dart';
 import '../routes/app_routes.dart';
@@ -33,6 +34,10 @@ class _HomeScreenState extends State<HomeScreen> {
   List<KaamdarCategory> _categories = [];
   bool _categoriesLoading = true;
   String? _categoriesError;
+  List<KaamdarService> _services = [];
+  bool _servicesLoading = false;
+  String? _servicesError;
+  bool _servicesLoaded = false;
   final Map<String, List<KaamdarSubService>> _categorySubServicesCache = {};
   final ScrollController _categoryScrollController = ScrollController();
   final Map<String, GlobalKey> _categoryTabKeys = {};
@@ -81,8 +86,10 @@ class _HomeScreenState extends State<HomeScreen> {
         // Inactive categories should not be visible to customers.
         _categories = categories.where((category) => category.isActive).toList()
           ..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+        _selectedCategoryId ??= _categories.isNotEmpty ? _categories.first.id : null;
         _categoriesLoading = false;
       });
+      await _loadHomeServices();
     } catch (e) {
       debugPrint('Categories load failed: $e');
       if (!mounted) return;
@@ -422,16 +429,47 @@ class _HomeScreenState extends State<HomeScreen> {
     _openServiceDetail(service);
   }
 
-  // Category tap opens a dedicated listing page, matching the reference flow.
-  // Home UI remains unchanged; category data is fetched/cached on the listing page.
-  Future<void> _openServiceDetail(KaamdarCategory category) async {
-    if (!mounted) return;
+  // Selecting a top category filters services in-place on Home.
+  void _openServiceDetail(KaamdarCategory category) {
     setState(() => _selectedCategoryId = category.id);
-    await Navigator.push(
+    _scrollCategoryIntoView(category.id);
+  }
+
+  Future<void> _loadHomeServices() async {
+    if (_servicesLoading) return;
+    setState(() {
+      _servicesLoading = true;
+      _servicesError = null;
+    });
+    try {
+      final result = await ServicesApiService.getAllServices();
+      if (!mounted) return;
+      setState(() {
+        _services = result.where((service) => service.isActive).toList();
+        _servicesLoaded = true;
+        _servicesLoading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _servicesError = e.toString().replaceFirst('Exception: ', '');
+        _servicesLoading = false;
+      });
+    }
+  }
+
+  void _openServiceSubServices(KaamdarService service, List<KaamdarService> categoryServices) {
+    final category = _categories.firstWhere(
+      (item) => item.id == _selectedCategoryId,
+      orElse: () => _categories.first,
+    );
+    Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => CategoryServicesScreen(
+        builder: (_) => ServiceSubServicesScreen(
           category: category,
+          services: categoryServices,
+          initialService: service,
           cache: _categorySubServicesCache,
         ),
       ),
@@ -500,71 +538,60 @@ class _HomeScreenState extends State<HomeScreen> {
             // Fixed horizontal category tabs, just like the reference design.
             _categoryTabs(s),
 
-            // Only the content below the category tabs scrolls.
+            // Only backend services for the selected category are shown here.
             Expanded(
-              child: CustomScrollView(
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                slivers: [
-                  if (_selectedCategoryId == null)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: EdgeInsets.fromLTRB(18 * s, 18 * s, 18 * s, 8 * s),
-                        child: Text(
-                          'Our Services',
-                          style: TextStyle(
-                            fontSize: 18 * s,
-                            fontWeight: FontWeight.w700,
-                            color: KaamdarColors.navy,
-                          ),
+              child: Builder(
+                builder: (context) {
+                  final selectedCategories = _categories.where((c) => c.id == _selectedCategoryId).toList();
+                  final category = selectedCategories.isEmpty ? null : selectedCategories.first;
+                  final categoryServices = _services.where((service) =>
+                    service.categoryId == _selectedCategoryId &&
+                    service.name.toLowerCase().contains(_searchQuery.toLowerCase())
+                  ).toList();
+
+                  if (_categoriesLoading || (_servicesLoading && !_servicesLoaded)) {
+                    return const Center(child: CircularProgressIndicator(color: KaamdarColors.blue));
+                  }
+                  if (_categoriesError != null) {
+                    return _screenMessage(icon: Icons.wifi_off_rounded, message: _categoriesError!,
+                      action: TextButton.icon(onPressed: _loadCategories, icon: const Icon(Icons.refresh), label: const Text('Retry')));
+                  }
+                  if (_servicesError != null) {
+                    return _screenMessage(icon: Icons.wifi_off_rounded, message: _servicesError!,
+                      action: TextButton.icon(onPressed: _loadHomeServices, icon: const Icon(Icons.refresh), label: const Text('Retry')));
+                  }
+                  if (category == null) {
+                    return _screenMessage(icon: Icons.category_outlined, message: 'Abhi koi active category available nahi hai.');
+                  }
+                  if (categoryServices.isEmpty) {
+                    return _screenMessage(icon: Icons.home_repair_service_outlined,
+                      message: 'Is category mein abhi koi active service available nahi hai.');
+                  }
+                  return CustomScrollView(
+                    keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+                    slivers: [
+                      SliverToBoxAdapter(
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(16 * s, 15 * s, 16 * s, 10 * s),
+                          child: Row(children: [
+                            Expanded(child: Text('${category.name} Services',
+                              style: TextStyle(fontSize: 18 * s, fontWeight: FontWeight.w800, color: KaamdarColors.navy))),
+                            Text('${categoryServices.length} services', style: TextStyle(fontSize: 11 * s, color: Colors.blueGrey)),
+                          ]),
                         ),
                       ),
-                    ),
-                  SliverToBoxAdapter(
-                    child: _categoriesLoading
-                        ? const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 36),
-                            child: Center(
-                              child: CircularProgressIndicator(
-                                color: KaamdarColors.blue,
-                              ),
-                            ),
-                          )
-                        : _categoriesError != null
-                            ? Padding(
-                                padding: EdgeInsets.all(24 * s),
-                                child: Column(
-                                  children: [
-                                    const Icon(
-                                      Icons.wifi_off_rounded,
-                                      color: Colors.blueGrey,
-                                      size: 32,
-                                    ),
-                                    const SizedBox(height: 8),
-                                    Text(
-                                      _categoriesError!,
-                                      textAlign: TextAlign.center,
-                                      style: const TextStyle(
-                                        color: Colors.blueGrey,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 10),
-                                    OutlinedButton.icon(
-                                      onPressed: _loadCategories,
-                                      icon: const Icon(Icons.refresh_rounded),
-                                      label: const Text('Try Again'),
-                                    ),
-                                  ],
-                                ),
-                              )
-                            : HomeCategorySection(
-                                    categories: _categories,
-                                    searchQuery: _searchQuery,
-                                    scale: s,
-                                    onCategoryTap: _openServiceDetail,
-                                  ),
-                  ),
-                ],
+                      SliverToBoxAdapter(
+                        child: HomeCategorySection(
+                          services: categoryServices,
+                          searchQuery: _searchQuery,
+                          scale: s,
+                          onServiceTap: (service) =>
+                              _openServiceSubServices(service, categoryServices),
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
           ],
@@ -581,97 +608,75 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget _categoryTabs(double s) {
     final selectedId = _selectedCategoryId;
 
-    Widget tab({
-      required String tabKey,
-      required String label,
-      required Widget iconWidget,
-      required bool selected,
-      required VoidCallback onTap,
-    }) {
-      final key = _categoryTabKeys.putIfAbsent(tabKey, () => GlobalKey());
-      return SizedBox(
-        key: key,
-        width: 72 * s,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onTap,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                SizedBox(width: 23 * s, height: 23 * s, child: iconWidget),
-                SizedBox(height: 4 * s),
-                Padding(
-                  padding: EdgeInsets.symmetric(horizontal: 3 * s),
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 10.5 * s,
-                      height: 1.1,
-                      color: selected ? KaamdarColors.navy : const Color(0xFF718096),
-                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                    ),
-                  ),
-                ),
-                const Spacer(),
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  height: 2.5 * s,
-                  width: selected ? 46 * s : 0,
-                  decoration: BoxDecoration(
-                    color: KaamdarColors.navy,
-                    borderRadius: BorderRadius.vertical(top: Radius.circular(4 * s)),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
     return Container(
-      height: 68 * s,
+      height: 82 * s,
       decoration: const BoxDecoration(
         color: Colors.white,
-        border: Border(bottom: BorderSide(color: Color(0xFFE9EEF4), width: 0.8)),
+        border: Border(bottom: BorderSide(color: Color(0xFFEAF0F6))),
       ),
-      child: SingleChildScrollView(
+      child: ListView.separated(
         controller: _categoryScrollController,
+        padding: EdgeInsets.symmetric(horizontal: 13 * s, vertical: 8 * s),
         scrollDirection: Axis.horizontal,
         physics: const BouncingScrollPhysics(),
-        child: Row(
-          children: [
-            tab(
-              tabKey: 'all',
-              label: 'All',
-              iconWidget: Icon(
-                Icons.grid_view_rounded,
-                size: 23 * s,
-                color: selectedId == null ? KaamdarColors.navy : const Color(0xFF718096),
-              ),
-              selected: selectedId == null,
-              onTap: () {
-                setState(() {
-                  _selectedCategoryId = null;
-                });
-                _scrollCategoryIntoView('all');
-              },
-            ),
-            ..._categories.map(
-              (category) => tab(
-                tabKey: category.id,
-                label: category.name,
-                iconWidget: _categoryThumbnail(category, width: 23 * s, height: 23 * s),
-                selected: selectedId == category.id,
+        itemCount: _categories.length,
+        separatorBuilder: (_, __) => SizedBox(width: 9 * s),
+        itemBuilder: (context, index) {
+          final category = _categories[index];
+          final selected = selectedId == category.id;
+          final key = _categoryTabKeys.putIfAbsent(category.id, () => GlobalKey());
+          return SizedBox(
+            key: key,
+            width: 68 * s,
+            child: Material(
+              color: selected ? const Color(0xFFEAF3FB) : Colors.transparent,
+              borderRadius: BorderRadius.circular(13 * s),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(13 * s),
                 onTap: () => _openServiceDetail(category),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  padding: EdgeInsets.symmetric(horizontal: 4 * s, vertical: 4 * s),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(13 * s),
+                    border: Border.all(
+                      color: selected ? const Color(0xFFB9D8F2) : Colors.transparent,
+                    ),
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 180),
+                        width: 39 * s,
+                        height: 39 * s,
+                        padding: EdgeInsets.all(6 * s),
+                        decoration: BoxDecoration(
+                          color: selected ? Colors.white : const Color(0xFFF2F5F9),
+                          shape: BoxShape.circle,
+                        ),
+                        child: _categoryThumbnail(category, width: 27 * s, height: 27 * s),
+                      ),
+                      SizedBox(height: 4 * s),
+                      Text(
+                        category.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 9.5 * s,
+                          height: 1.05,
+                          color: selected ? KaamdarColors.blue : const Color(0xFF65758B),
+                          fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }
@@ -865,8 +870,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
 
 
-/// Dedicated category listing page. Keeps the existing KaamDaar service cards
-/// and API contract, but gives the user a clear Home -> Category -> Service flow.
+/// Category screen: shows only backend services belonging to this category.
 class CategoryServicesScreen extends StatefulWidget {
   final KaamdarCategory category;
   final Map<String, List<KaamdarSubService>> cache;
@@ -882,32 +886,35 @@ class CategoryServicesScreen extends StatefulWidget {
 }
 
 class _CategoryServicesScreenState extends State<CategoryServicesScreen> {
-  late List<KaamdarSubService> _items;
-  bool _loading = false;
+  List<KaamdarService> _services = [];
+  bool _loading = true;
   String? _error;
 
   @override
   void initState() {
     super.initState();
-    _items = widget.cache[widget.category.id] ?? [];
-    if (!widget.cache.containsKey(widget.category.id)) {
-      _loadServices();
-    }
+    _loadServices();
   }
 
   Future<void> _loadServices() async {
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final result = await SubServicesApiService.getAllSubServicesByCategory(
-        widget.category.id,
-      );
-      if (!mounted) return;
-      widget.cache[widget.category.id] = result;
+    if (mounted) {
       setState(() {
-        _items = result;
+        _loading = true;
+        _error = null;
+      });
+    }
+
+    try {
+      final allServices = await ServicesApiService.getAllServices();
+      if (!mounted) return;
+
+      final categoryServices = allServices
+          .where((service) =>
+              service.isActive && service.categoryId == widget.category.id)
+          .toList();
+
+      setState(() {
+        _services = categoryServices;
         _loading = false;
       });
     } catch (e) {
@@ -919,94 +926,492 @@ class _CategoryServicesScreenState extends State<CategoryServicesScreen> {
     }
   }
 
-  void _openDetails(KaamdarSubService item, double scale) {
+  void _openService(KaamdarService service) {
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (_) => SubServiceDetailsScreen(item: item),
+        builder: (_) => ServiceSubServicesScreen(
+          category: widget.category,
+          services: _services,
+          initialService: service,
+          cache: widget.cache,
+        ),
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
-    final size = MediaQuery.sizeOf(context);
-    final scale = (size.width / 390).clamp(0.85, 1.2);
-    final query = '';
-    final visible = _items.where((item) =>
-      '${item.name} ${item.tagline} ${item.description} ${item.parentServiceName}'
-        .toLowerCase().contains(query)
-    ).toList()..sort((a, b) => a.sortOrder.compareTo(b.sortOrder));
+    final scale = (MediaQuery.sizeOf(context).width / 390).clamp(0.85, 1.2);
 
     return Scaffold(
-      backgroundColor: Colors.white,
+      backgroundColor: const Color(0xFFF5F8FC),
       appBar: AppBar(
-        backgroundColor: KaamdarColors.blue,
-        foregroundColor: Colors.white,
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        scrolledUnderElevation: 0,
+        foregroundColor: const Color(0xFF0B1F3A),
         elevation: 0,
-        title: Text(widget.category.name,
-          maxLines: 1, overflow: TextOverflow.ellipsis,
-          style: TextStyle(fontSize: 17 * scale, fontWeight: FontWeight.w700)),
+        title: Text(
+          '${widget.category.name} Services',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+        ),
       ),
       body: _loading
-        ? const Center(child: CircularProgressIndicator(color: KaamdarColors.blue))
-        : _error != null
-          ? Center(
-              child: Padding(
-                padding: EdgeInsets.all(24 * scale),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  const Icon(Icons.wifi_off_rounded, size: 34, color: Colors.blueGrey),
-                  const SizedBox(height: 10),
-                  Text(_error!, textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.blueGrey)),
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(onPressed: _loadServices,
-                    icon: const Icon(Icons.refresh_rounded), label: const Text('Try Again')),
-                ]),
-              ),
-            )
-          : visible.isEmpty
-            ? const Center(child: Text('No active services found.'))
-            : CustomScrollView(
-                slivers: [
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(16 * scale, 16 * scale, 16 * scale, 10 * scale),
-                      child: Row(children: [
-                        Expanded(child: Text('Available Services',
-                          style: TextStyle(fontSize: 18 * scale,
-                            fontWeight: FontWeight.w800, color: KaamdarColors.navy))),
-                        Text('${visible.length} services',
-                          style: TextStyle(fontSize: 12 * scale, color: Colors.blueGrey)),
-                      ]),
-                    ),
+          ? const Center(child: CircularProgressIndicator(color: KaamdarColors.blue))
+          : _error != null
+              ? _screenMessage(
+                  icon: Icons.wifi_off_rounded,
+                  message: _error!,
+                  action: OutlinedButton.icon(
+                    onPressed: _loadServices,
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('Try Again'),
                   ),
-                  SliverPadding(
-                    padding: EdgeInsets.fromLTRB(12 * scale, 0, 12 * scale, 24 * scale),
-                    sliver: SliverGrid(
-                      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 3,
-                        crossAxisSpacing: 9 * scale,
-                        mainAxisSpacing: 11 * scale,
-                        mainAxisExtent: 160 * scale,
-                      ),
-                      delegate: SliverChildBuilderDelegate(
-                        (context, index) => _CategorySubServiceCard(
-                          item: visible[index],
-                          scale: scale,
-                          onTap: () => _openDetails(visible[index], scale),
+                )
+              : _services.isEmpty
+                  ? _screenMessage(
+                      icon: Icons.home_repair_service_outlined,
+                      message: 'Is category mein abhi koi active service available nahi hai.',
+                    )
+                  : CustomScrollView(
+                      slivers: [
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            padding: EdgeInsets.fromLTRB(16 * scale, 18 * scale, 16 * scale, 12 * scale),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    'Choose a service',
+                                    style: TextStyle(
+                                      fontSize: 19 * scale,
+                                      fontWeight: FontWeight.w800,
+                                      color: KaamdarColors.navy,
+                                    ),
+                                  ),
+                                ),
+                                Text(
+                                  '${_services.length} services',
+                                  style: TextStyle(fontSize: 12 * scale, color: Colors.blueGrey),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
-                        childCount: visible.length,
-                      ),
+                        SliverPadding(
+                          padding: EdgeInsets.fromLTRB(14 * scale, 0, 14 * scale, 24 * scale),
+                          sliver: SliverGrid(
+                            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              crossAxisSpacing: 12 * scale,
+                              mainAxisSpacing: 12 * scale,
+                              mainAxisExtent: 184 * scale,
+                            ),
+                            delegate: SliverChildBuilderDelegate(
+                              (context, index) => _ServiceChoiceCard(
+                                service: _services[index],
+                                scale: scale,
+                                onTap: () => _openService(_services[index]),
+                              ),
+                              childCount: _services.length,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
     );
   }
 }
 
-/// Full service detail route; system back returns to the category listing.
+/// Service page: left rail switches between services; right side shows only
+/// the sub-services belonging to the currently selected service.
+class ServiceSubServicesScreen extends StatefulWidget {
+  final KaamdarCategory category;
+  final List<KaamdarService> services;
+  final KaamdarService initialService;
+  final Map<String, List<KaamdarSubService>> cache;
+
+  const ServiceSubServicesScreen({
+    super.key,
+    required this.category,
+    required this.services,
+    required this.initialService,
+    required this.cache,
+  });
+
+  @override
+  State<ServiceSubServicesScreen> createState() => _ServiceSubServicesScreenState();
+}
+
+class _ServiceSubServicesScreenState extends State<ServiceSubServicesScreen> {
+  late KaamdarService _selectedService;
+  List<KaamdarSubService> _subServices = [];
+  bool _loading = true;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _selectedService = widget.initialService;
+    _loadSubServices();
+  }
+
+  Future<void> _loadSubServices() async {
+    final serviceId = _selectedService.id;
+    final cached = widget.cache[serviceId];
+    if (cached != null) {
+      setState(() {
+        _subServices = cached;
+        _loading = false;
+        _error = null;
+      });
+      return;
+    }
+
+    setState(() {
+      _loading = true;
+      _error = null;
+      _subServices = [];
+    });
+
+    try {
+      final result = await SubServicesApiService.getAllSubServices(serviceId);
+      if (!mounted || _selectedService.id != serviceId) return;
+      widget.cache[serviceId] = result;
+      setState(() {
+        _subServices = result;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted || _selectedService.id != serviceId) return;
+      setState(() {
+        _error = e.toString().replaceFirst('Exception: ', '');
+        _loading = false;
+      });
+    }
+  }
+
+  void _selectService(KaamdarService service) {
+    if (service.id == _selectedService.id) return;
+    setState(() {
+      _selectedService = service;
+      _subServices = [];
+      _loading = true;
+      _error = null;
+    });
+    _loadSubServices();
+  }
+
+  void _openSubService(KaamdarSubService item) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => SubServiceDetailsScreen(item: item)),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final width = MediaQuery.sizeOf(context).width;
+    final scale = (width / 390).clamp(0.85, 1.2);
+    final railWidth = (width * 0.245).clamp(84.0, 104.0);
+
+    return Scaffold(
+      backgroundColor: const Color(0xFFF7F9FC),
+      appBar: AppBar(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.white,
+        scrolledUnderElevation: 0,
+        foregroundColor: const Color(0xFF0B1F3A),
+        elevation: 0,
+        title: Text(
+          _selectedService.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800),
+        ),
+      ),
+      body: Row(
+        children: [
+          SizedBox(
+            width: railWidth,
+            child: Container(
+              color: const Color(0xFFF4F7FB),
+              child: ListView.separated(
+                padding: EdgeInsets.symmetric(vertical: 10 * scale),
+                itemCount: widget.services.length,
+                separatorBuilder: (_, __) => SizedBox(height: 5 * scale),
+                itemBuilder: (context, index) {
+                  final service = widget.services[index];
+                  final selected = service.id == _selectedService.id;
+                  return InkWell(
+                    onTap: () => _selectService(service),
+                    child: SizedBox(
+                      height: 101 * scale,
+                      child: Row(
+                        children: [
+                          AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            width: 4,
+                            height: selected ? 78 * scale : 0,
+                            decoration: const BoxDecoration(
+                              color: Color(0xFF1261A0),
+                              borderRadius: BorderRadius.horizontal(right: Radius.circular(5)),
+                            ),
+                          ),
+                          Expanded(
+                            child: Padding(
+                              padding: EdgeInsets.symmetric(horizontal: 5 * scale),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Container(
+                                    width: 57 * scale,
+                                    height: 57 * scale,
+                                    padding: EdgeInsets.all(5 * scale),
+                                    decoration: BoxDecoration(
+                                      color: selected ? const Color(0xFFE2F0FC) : Colors.white,
+                                      shape: BoxShape.circle,
+                                      border: Border.all(
+                                        color: selected ? const Color(0xFF1261A0) : const Color(0xFFE5EAF0),
+                                      ),
+                                    ),
+                                    child: _serviceImage(service, 42 * scale),
+                                  ),
+                                  SizedBox(height: 5 * scale),
+                                  Text(
+                                    service.name,
+                                    maxLines: 2,
+                                    textAlign: TextAlign.center,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10.5 * scale,
+                                      height: 1.12,
+                                      color: selected ? KaamdarColors.navy : const Color(0xFF718096),
+                                      fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          const VerticalDivider(width: 1, thickness: 1, color: Color(0xFFE8EDF3)),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: EdgeInsets.fromLTRB(11 * scale, 15 * scale, 10 * scale, 11 * scale),
+                  child: Text(
+                    _selectedService.name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: KaamdarColors.navy,
+                      fontSize: 16 * scale,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                ),
+                Expanded(
+                  child: _loading
+                      ? const Center(child: CircularProgressIndicator(color: KaamdarColors.blue))
+                      : _error != null
+                          ? _screenMessage(
+                              icon: Icons.wifi_off_rounded,
+                              message: _error!,
+                              action: TextButton.icon(
+                                onPressed: _loadSubServices,
+                                icon: const Icon(Icons.refresh_rounded),
+                                label: const Text('Retry'),
+                              ),
+                            )
+                          : _subServices.isEmpty
+                              ? _screenMessage(
+                                  icon: Icons.inbox_outlined,
+                                  message: 'Is service ke sub-services abhi available nahi hain.',
+                                )
+                              : GridView.builder(
+                                  padding: EdgeInsets.fromLTRB(9 * scale, 0, 9 * scale, 20 * scale),
+                                  itemCount: _subServices.length,
+                                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: 2,
+                                    crossAxisSpacing: 8 * scale,
+                                    mainAxisSpacing: 10 * scale,
+                                    mainAxisExtent: 166 * scale,
+                                  ),
+                                  itemBuilder: (context, index) => _SubServiceMiniCard(
+                                    item: _subServices[index],
+                                    scale: scale,
+                                    onTap: () => _openSubService(_subServices[index]),
+                                  ),
+                                ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Widget _serviceImage(KaamdarService service, double size) {
+  final url = service.imageUrl?.trim();
+  if (url != null && url.isNotEmpty) {
+    return ClipOval(
+      child: Image.network(
+        url,
+        width: size,
+        height: size,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => Icon(Icons.home_repair_service_rounded, size: size * .65, color: KaamdarColors.blue),
+      ),
+    );
+  }
+  return Icon(Icons.home_repair_service_rounded, size: size * .65, color: KaamdarColors.blue);
+}
+
+Widget _screenMessage({required IconData icon, required String message, Widget? action}) {
+  return Center(
+    child: Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 38, color: Colors.blueGrey),
+          const SizedBox(height: 10),
+          Text(message, textAlign: TextAlign.center, style: const TextStyle(color: Colors.blueGrey, height: 1.4)),
+          if (action != null) ...[const SizedBox(height: 12), action],
+        ],
+      ),
+    ),
+  );
+}
+
+class _ServiceChoiceCard extends StatelessWidget {
+  final KaamdarService service;
+  final double scale;
+  final VoidCallback onTap;
+
+  const _ServiceChoiceCard({required this.service, required this.scale, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(15 * scale),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(15 * scale),
+        child: Container(
+          padding: EdgeInsets.all(10 * scale),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(15 * scale),
+            border: Border.all(color: const Color(0xFFE5EAF0)),
+            boxShadow: [BoxShadow(color: const Color(0xFF0B1F3A).withValues(alpha: .04), blurRadius: 8, offset: const Offset(0, 2))],
+          ),
+          child: Column(
+            children: [
+              Expanded(child: _serviceImage(service, 82 * scale)),
+              SizedBox(height: 7 * scale),
+              Text(service.name, maxLines: 2, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12 * scale, fontWeight: FontWeight.w700, color: KaamdarColors.navy)),
+              SizedBox(height: 7 * scale),
+              Container(
+                width: double.infinity,
+                padding: EdgeInsets.symmetric(vertical: 6 * scale),
+                decoration: BoxDecoration(color: const Color(0xFFEAF3FB), borderRadius: BorderRadius.circular(8 * scale)),
+                child: Text('VIEW SERVICES', textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 9 * scale, fontWeight: FontWeight.w800, color: KaamdarColors.blue)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+
+class _SubServiceMiniCard extends StatelessWidget {
+  final KaamdarSubService item;
+  final double scale;
+  final VoidCallback onTap;
+
+  const _SubServiceMiniCard({required this.item, required this.scale, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    final imageUrl = item.imageUrl?.trim();
+    final price = item.priceInRupees;
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(15 * scale),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(15 * scale),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(13 * scale),
+            border: Border.all(color: const Color(0xFFE2EAF2)),
+            boxShadow: [BoxShadow(color: const Color(0xFF0B1F3A).withValues(alpha: .045), blurRadius: 9, offset: const Offset(0, 3))],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Container(
+                  width: double.infinity,
+                  color: const Color(0xFFF3F7FB),
+                  padding: EdgeInsets.all(7 * scale),
+                  child: imageUrl != null && imageUrl.isNotEmpty
+                      ? Image.network(imageUrl, fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => Icon(Icons.home_repair_service_rounded, size: 38 * scale, color: KaamdarColors.blue))
+                      : Icon(Icons.home_repair_service_rounded, size: 38 * scale, color: KaamdarColors.blue),
+                ),
+              ),
+              Padding(
+                padding: EdgeInsets.fromLTRB(7 * scale, 6 * scale, 7 * scale, 7 * scale),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(item.name, maxLines: 2, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 10.5 * scale, height: 1.15, fontWeight: FontWeight.w700, color: KaamdarColors.navy)),
+                    SizedBox(height: 4 * scale),
+                    Text(price > 0 ? '₹${price.toStringAsFixed(price % 1 == 0 ? 0 : 2)}' : 'Price on request',
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12 * scale, fontWeight: FontWeight.w800, color: KaamdarColors.blue)),
+                    SizedBox(height: 5 * scale),
+                    Container(
+                      width: double.infinity,
+                      padding: EdgeInsets.symmetric(vertical: 5 * scale),
+                      decoration: BoxDecoration(color: const Color(0xFFEAF3FB), borderRadius: BorderRadius.circular(7 * scale)),
+                      child: Text('VIEW DETAILS', textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 8 * scale, fontWeight: FontWeight.w800, color: KaamdarColors.blue)),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class SubServiceDetailsScreen extends StatelessWidget {
   final KaamdarSubService item;
   const SubServiceDetailsScreen({super.key, required this.item});
@@ -1018,179 +1423,48 @@ class SubServiceDetailsScreen extends StatelessWidget {
     return Scaffold(
       backgroundColor: Colors.white,
       appBar: AppBar(
-        backgroundColor: KaamdarColors.blue,
-        foregroundColor: Colors.white,
+        backgroundColor: Colors.white,
+        foregroundColor: KaamdarColors.navy,
         elevation: 0,
-        title: const Text('Service Details'),
+        title: const Text('Service Details', style: TextStyle(fontWeight: FontWeight.w800)),
       ),
       body: ListView(
         padding: EdgeInsets.all(18 * scale),
         children: [
           Container(
-            height: 190 * scale,
-            decoration: BoxDecoration(
-              color: const Color(0xFFF3F7FB),
-              borderRadius: BorderRadius.circular(18 * scale),
-            ),
+            height: 200 * scale,
+            decoration: BoxDecoration(color: const Color(0xFFF3F7FB), borderRadius: BorderRadius.circular(18 * scale)),
             child: item.imageUrl != null && item.imageUrl!.isNotEmpty
-              ? Image.network(item.imageUrl!, fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => Icon(Icons.home_repair_service_rounded,
-                    size: 72 * scale, color: KaamdarColors.blue))
-              : Icon(Icons.home_repair_service_rounded,
-                  size: 72 * scale, color: KaamdarColors.blue),
+                ? Image.network(item.imageUrl!, fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => Icon(Icons.home_repair_service_rounded, size: 72 * scale, color: KaamdarColors.blue))
+                : Icon(Icons.home_repair_service_rounded, size: 72 * scale, color: KaamdarColors.blue),
           ),
           SizedBox(height: 18 * scale),
-          Text(item.name, style: TextStyle(fontSize: 21 * scale,
-            fontWeight: FontWeight.w800, color: KaamdarColors.navy)),
+          Text(item.name, style: TextStyle(fontSize: 22 * scale, fontWeight: FontWeight.w800, color: KaamdarColors.navy)),
           if (item.parentServiceName.isNotEmpty) ...[
             SizedBox(height: 5 * scale),
-            Text(item.parentServiceName, style: TextStyle(fontSize: 13 * scale,
-              color: Colors.blueGrey)),
+            Text(item.parentServiceName, style: TextStyle(fontSize: 13 * scale, color: Colors.blueGrey)),
           ],
-          SizedBox(height: 14 * scale),
+          SizedBox(height: 12 * scale),
           Text(price > 0 ? '₹${price.toStringAsFixed(price % 1 == 0 ? 0 : 2)}' : 'Price on request',
-            style: TextStyle(fontSize: 23 * scale, fontWeight: FontWeight.w800,
-              color: KaamdarColors.blue)),
+            style: TextStyle(fontSize: 24 * scale, fontWeight: FontWeight.w800, color: KaamdarColors.blue)),
+          if (item.tagline.trim().isNotEmpty) ...[
+            SizedBox(height: 8 * scale),
+            Text(item.tagline, style: TextStyle(fontSize: 14 * scale, color: Colors.blueGrey)),
+          ],
           if (item.unit.isNotEmpty || item.estimatedDurationMinutes > 0) ...[
-            SizedBox(height: 12 * scale),
-            Row(children: [
-              if (item.unit.isNotEmpty) Text(item.unit,
-                style: TextStyle(fontSize: 12 * scale, color: Colors.blueGrey)),
-              if (item.unit.isNotEmpty && item.estimatedDurationMinutes > 0)
-                SizedBox(width: 14 * scale),
-              if (item.estimatedDurationMinutes > 0) Icon(Icons.schedule_rounded,
-                size: 16 * scale, color: Colors.blueGrey),
-              if (item.estimatedDurationMinutes > 0) Text(' ${item.estimatedDurationMinutes} min',
-                style: TextStyle(fontSize: 12 * scale, color: Colors.blueGrey)),
+            SizedBox(height: 14 * scale),
+            Wrap(spacing: 8, children: [
+              if (item.unit.isNotEmpty) Chip(label: Text(item.unit)),
+              if (item.estimatedDurationMinutes > 0) Chip(label: Text('${item.estimatedDurationMinutes} min')),
             ]),
           ],
           SizedBox(height: 18 * scale),
-          Text('Description', style: TextStyle(fontSize: 16 * scale,
-            fontWeight: FontWeight.w700, color: KaamdarColors.navy)),
+          Text('Description', style: TextStyle(fontSize: 17 * scale, fontWeight: FontWeight.w800, color: KaamdarColors.navy)),
           SizedBox(height: 7 * scale),
           Text(item.description.isEmpty ? 'No description available.' : item.description,
-            style: TextStyle(fontSize: 14 * scale, height: 1.5,
-              color: const Color(0xFF536273))),
+            style: TextStyle(fontSize: 14 * scale, height: 1.5, color: const Color(0xFF536273))),
         ],
-      ),
-    );
-  }
-}
-
-/// Compact 3-column Blinkit-inspired card for category-level services.
-class _CategorySubServiceCard extends StatelessWidget {
-  final KaamdarSubService item;
-  final double scale;
-  final VoidCallback onTap;
-
-  const _CategorySubServiceCard({
-    required this.item,
-    required this.scale,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final price = item.priceInRupees;
-    return Material(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(14 * scale),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(14 * scale),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(14 * scale),
-            border: Border.all(color: const Color(0xFFE7EDF3)),
-            boxShadow: [
-              BoxShadow(
-                color: const Color(0xFF0B1F3A).withOpacity(0.045),
-                blurRadius: 7 * scale,
-                offset: Offset(0, 2 * scale),
-              ),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                height: 58 * scale,
-                child: Container(
-                  width: double.infinity,
-                  color: const Color(0xFFF3F7FB),
-                  padding: EdgeInsets.all(6 * scale),
-                  child: item.imageUrl != null && item.imageUrl!.isNotEmpty
-                      ? Image.network(
-                          item.imageUrl!,
-                          fit: BoxFit.contain,
-                          errorBuilder: (_, __, ___) => Icon(
-                            Icons.home_repair_service_rounded,
-                            size: 34 * scale,
-                            color: const Color(0xFF1261A0),
-                          ),
-                        )
-                      : Icon(
-                          Icons.home_repair_service_rounded,
-                          size: 34 * scale,
-                          color: const Color(0xFF1261A0),
-                        ),
-                ),
-              ),
-              Padding(
-                padding: EdgeInsets.fromLTRB(7 * scale, 5 * scale, 7 * scale, 6 * scale),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      item.name,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 10.5 * scale,
-                        height: 1.15,
-                        fontWeight: FontWeight.w700,
-                        color: const Color(0xFF172B45),
-                      ),
-                    ),
-                    SizedBox(height: 2 * scale),
-                    Text(
-                      price > 0
-                          ? '₹${price.toStringAsFixed(price % 1 == 0 ? 0 : 2)}'
-                          : 'Price on request',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12 * scale,
-                        fontWeight: FontWeight.w800,
-                        color: const Color(0xFF1261A0),
-                      ),
-                    ),
-                    SizedBox(height: 3 * scale),
-                    Container(
-                      width: double.infinity,
-                      padding: EdgeInsets.symmetric(vertical: 4 * scale),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEAF3FB),
-                        borderRadius: BorderRadius.circular(7 * scale),
-                      ),
-                      child: Text(
-                        'VIEW DETAILS',
-                        textAlign: TextAlign.center,
-                        style: TextStyle(
-                          fontSize: 8 * scale,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.2,
-                          color: const Color(0xFF1261A0),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
       ),
     );
   }
