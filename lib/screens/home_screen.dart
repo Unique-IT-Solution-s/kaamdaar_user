@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 import 'booking_screen.dart';
+import 'booking_flow_screen.dart';
 import 'user_profile_screen.dart';
 import '../services/user_session.dart';
 import '../services/auth_api_service.dart';
@@ -1464,7 +1465,41 @@ class SubServiceDetailsScreen extends StatelessWidget {
           SizedBox(height: 7 * scale),
           Text(item.description.isEmpty ? 'No description available.' : item.description,
             style: TextStyle(fontSize: 14 * scale, height: 1.5, color: const Color(0xFF536273))),
+          SizedBox(height: 24 * scale),
         ],
+      ),
+      bottomNavigationBar: SafeArea(
+        minimum: EdgeInsets.fromLTRB(18 * scale, 10 * scale, 18 * scale, 14 * scale),
+        child: SizedBox(
+          width: double.infinity,
+          height: 52 * scale,
+          child: FilledButton.icon(
+            onPressed: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => BookingFlowScreen(item: item),
+                ),
+              );
+            },
+            style: FilledButton.styleFrom(
+              backgroundColor: KaamdarColors.orange,
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14 * scale),
+              ),
+              elevation: 0,
+            ),
+            icon: const Icon(Icons.calendar_month_rounded),
+            label: Text(
+              'Book This Service',
+              style: TextStyle(
+                fontSize: 15 * scale,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
