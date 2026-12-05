@@ -9,7 +9,7 @@ import 'package:image_picker/image_picker.dart';
 import '../routes/app_routes.dart';
 import '../services/auth_api_service.dart';
 import '../services/user_session.dart';
-import 'address_screens.dart';
+import 'address_screen.dart';
 import 'refer_earn_screen.dart';
 import 'notification_screen.dart';
 import 'settings_screen.dart';

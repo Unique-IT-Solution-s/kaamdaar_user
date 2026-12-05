@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../routes/app_routes.dart';
-import 'address_screens.dart';
+import 'address_screen.dart';
 
 class LocationScreen extends StatefulWidget {
   final bool isNewUser;

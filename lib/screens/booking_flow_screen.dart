@@ -1,12 +1,8 @@
-
-import 'dart:convert';
-
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 
-import '../services/auth_api_service.dart';
-import '../services/user_session.dart';
+import '../services/address_api_service.dart';
 import '../services/sub_services_api_service.dart';
+import 'address_screen.dart';
 
 const Color bookingNavy = Color(0xFF0B1F3A);
 const Color bookingBlue = Color(0xFF1261A0);
@@ -21,6 +17,7 @@ class BookingAddress {
   final String line2;
   final String landmark;
   final String postalCode;
+  final String postOffice;
   final bool isDefault;
 
   const BookingAddress({
@@ -31,44 +28,27 @@ class BookingAddress {
     required this.line2,
     required this.landmark,
     required this.postalCode,
+    this.postOffice = '',
     this.isDefault = false,
   });
 
-  factory BookingAddress.fromJson(Map value) {
-    final cityValue = value['city_id'];
-
+  factory BookingAddress.fromCustomerAddress(CustomerAddress address) {
     return BookingAddress(
-      id: (value['_id'] ?? '').toString(),
-      label: (value['label'] ?? 'OTHER').toString(),
-      city: cityValue is Map
-          ? (cityValue['city_name'] ?? '').toString()
-          : (value['city'] ?? '').toString(),
-      line1: (value['address_line1'] ?? '').toString(),
-      line2: (value['address_line2'] ?? '').toString(),
-      landmark: (value['landmark'] ?? '').toString(),
-      postalCode: (value['postal_code'] ?? '').toString(),
-      isDefault: value['is_default'] == true,
+      id: address.id,
+      label: address.label,
+      city: address.city,
+      line1: address.line1,
+      line2: address.line2,
+      landmark: address.landmark,
+      postalCode: address.postalCode,
+      postOffice: address.postOffice,
+      isDefault: address.isDefault,
     );
   }
 
-  Map<String, dynamic> toJson() => {
-        '_id': id,
-        'label': label,
-        'city': city,
-        'address_line1': line1,
-        'address_line2': line2,
-        'landmark': landmark,
-        'postal_code': postalCode,
-        'is_default': isDefault,
-      };
-
   String get fullAddress => [
-        line2,
-        line1,
-        landmark,
-        city,
-        postalCode,
-      ].where((e) => e.trim().isNotEmpty).join(', ');
+    line2, line1, landmark, postOffice, city, postalCode,
+  ].where((e) => e.trim().isNotEmpty).join(', ');
 }
 
 class BookingFlowScreen extends StatefulWidget {
@@ -84,9 +64,6 @@ class BookingFlowScreen extends StatefulWidget {
 }
 
 class _BookingFlowScreenState extends State<BookingFlowScreen> {
-  static const String _addressEndpoint =
-      'http://192.168.1.20:4000/api/v1/customer/addresses';
-
   String _bookingType = 'instant';
 
   DateTime? _selectedDate;
@@ -103,142 +80,51 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
     _loadAddresses();
   }
 
-  Future<Map<String, String>> _headers() async {
-    final token = await AuthApiService.getAccessToken();
-
-    if (token == null || token.isEmpty) {
-      throw Exception('Please login again.');
-    }
-
-    return {
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-      'accessToken': token,
-      'Authorization': 'Bearer $token',
-      'x-access-token': token,
-    };
-  }
-
   Future<void> _loadAddresses() async {
+    setState(() => _loadingAddresses = true);
     try {
-      final user = await UserSession.getUser();
-
-      final raw = user['_cached_addresses'] ?? user['addresses'];
-
-      final List<dynamic> list = raw is List
-          ? raw
-          : raw is Map
-              ? [raw]
-              : [];
-
-      final addresses = list
-          .whereType<Map>()
-          .map((e) => BookingAddress.fromJson(e))
-          .toList();
-
+      final result = await AddressApiService.getCustomerAddresses();
       if (!mounted) return;
+      final addresses = result.map(BookingAddress.fromCustomerAddress).toList();
 
       setState(() {
         _addresses = addresses;
-
+        BookingAddress? defaultAddress;
         for (final address in addresses) {
           if (address.isDefault) {
-            _selectedAddress = address;
+            defaultAddress = address;
             break;
           }
         }
-
-        _selectedAddress ??=
-            addresses.isNotEmpty ? addresses.first : null;
-
+        _selectedAddress = defaultAddress ??
+            (addresses.isNotEmpty ? addresses.first : null);
         _loadingAddresses = false;
       });
-
-      if (addresses.isEmpty) {
-        await _fetchAddressesFromApi();
-      }
     } catch (e) {
-      debugPrint('Address load error: $e');
-
-      if (mounted) {
-        setState(() => _loadingAddresses = false);
-      }
-    }
-  }
-
-  Future<void> _fetchAddressesFromApi() async {
-    try {
-      final response = await http
-          .get(
-            Uri.parse(_addressEndpoint),
-            headers: await _headers(),
-          )
-          .timeout(const Duration(seconds: 30));
-
-      final decoded = jsonDecode(response.body);
-
-      if (response.statusCode < 200 ||
-          response.statusCode >= 300 ||
-          decoded is! Map ||
-          !(decoded['success'] == true ||
-              decoded['status'] == true)) {
-        throw Exception('Could not load addresses.');
-      }
-
-      final data = decoded['data'];
-
-      dynamic rawList;
-
-      if (data is Map) {
-        rawList = data['addresses'] ?? data['items'];
-      } else {
-        rawList = data;
-      }
-
-      final list = rawList is List ? rawList : <dynamic>[];
-
-      final addresses = list
-          .whereType<Map>()
-          .map((e) => BookingAddress.fromJson(e))
-          .toList();
-
+      debugPrint('Address loading error: $e');
       if (!mounted) return;
-
-      setState(() {
-        _addresses = addresses;
-        _selectedAddress =
-            addresses.isNotEmpty ? addresses.first : null;
-      });
-
-      await _cacheAddresses();
-    } catch (e) {
-      debugPrint('Address API error: $e');
+      setState(() => _loadingAddresses = false);
+      _message(e.toString().replaceFirst('Exception: ', ''));
     }
-  }
-
-  Future<void> _cacheAddresses() async {
-    await UserSession.updateUser({
-      '_cached_addresses':
-          _addresses.map((e) => e.toJson()).toList(),
-    });
   }
 
   Future<void> _addAddress() async {
-    final result = await Navigator.push<BookingAddress>(
+    final result = await Navigator.push<CustomerAddress>(
       context,
-      MaterialPageRoute(
-        builder: (_) => const BookingAddAddressScreen(),
-      ),
+      MaterialPageRoute(builder: (_) => const AddAddressScreen()),
     );
-
     if (result == null || !mounted) return;
 
+    final address = BookingAddress.fromCustomerAddress(result);
     setState(() {
-      _addresses.add(result);
-      _selectedAddress = result;
+      final index = _addresses.indexWhere((a) => a.id == address.id);
+      if (index >= 0) {
+        _addresses[index] = address;
+      } else {
+        _addresses.add(address);
+      }
+      _selectedAddress = address;
     });
-
-    await _cacheAddresses();
   }
 
   Future<void> _selectDate() async {
@@ -766,261 +652,6 @@ class _BookingFlowScreenState extends State<BookingFlowScreen> {
   }
 }
 
-class BookingAddAddressScreen extends StatefulWidget {
-  const BookingAddAddressScreen({super.key});
-
-  @override
-  State<BookingAddAddressScreen> createState() =>
-      _BookingAddAddressScreenState();
-}
-
-class _BookingAddAddressScreenState
-    extends State<BookingAddAddressScreen> {
-  static const String _endpoint =
-      'http://192.168.1.20:4000/api/v1/customer/addresses';
-
-  final _formKey = GlobalKey<FormState>();
-
-  final _city = TextEditingController();
-  final _line1 = TextEditingController();
-  final _line2 = TextEditingController();
-  final _landmark = TextEditingController();
-  final _pin = TextEditingController();
-
-  String _label = 'HOME';
-  bool _saving = false;
-
-  @override
-  void dispose() {
-    _city.dispose();
-    _line1.dispose();
-    _line2.dispose();
-    _landmark.dispose();
-    _pin.dispose();
-    super.dispose();
-  }
-
-  Future<void> _save() async {
-    if (!_formKey.currentState!.validate()) return;
-
-    if (_pin.text.trim().length != 6) {
-      _showMessage('Enter a valid 6-digit PIN code.');
-      return;
-    }
-
-    setState(() => _saving = true);
-
-    try {
-      final token = await AuthApiService.getAccessToken();
-
-      if (token == null || token.isEmpty) {
-        throw Exception('Please login again.');
-      }
-
-      final response = await http
-          .post(
-            Uri.parse(_endpoint),
-            headers: {
-              'Accept': 'application/json',
-              'Content-Type': 'application/json',
-              'accessToken': token,
-              'Authorization': 'Bearer $token',
-              'x-access-token': token,
-            },
-            body: jsonEncode({
-              'label': _label,
-              'address_line1': _line1.text.trim(),
-              'address_line2': _line2.text.trim(),
-              'landmark': _landmark.text.trim(),
-              'postal_code': _pin.text.trim(),
-              'city': _city.text.trim(),
-            }),
-          )
-          .timeout(const Duration(seconds: 30));
-
-      final decoded = jsonDecode(response.body);
-
-      if (response.statusCode < 200 ||
-          response.statusCode >= 300 ||
-          decoded is! Map ||
-          !(decoded['success'] == true ||
-              decoded['status'] == true)) {
-        throw Exception(
-          decoded is Map
-              ? (decoded['message'] ?? 'Address save failed').toString()
-              : 'Address save failed',
-        );
-      }
-
-      final data = decoded['data'];
-
-      final raw = data is Map && data['address'] is Map
-          ? data['address']
-          : data;
-
-      if (raw is! Map || raw['_id'] == null) {
-        throw Exception(
-          'Server response mein address ID nahi mili.',
-        );
-      }
-
-      if (!mounted) return;
-
-      Navigator.pop(
-        context,
-        BookingAddress.fromJson(raw),
-      );
-    } catch (e) {
-      _showMessage(
-        e.toString().replaceFirst('Exception: ', ''),
-      );
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
-  }
-
-  void _showMessage(String value) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(value)),
-    );
-  }
-
-  Widget _field(
-    String title,
-    String hint,
-    TextEditingController controller, {
-    bool optional = false,
-    TextInputType? keyboard,
-    int? maxLength,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 15),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(
-              fontWeight: FontWeight.w700,
-              color: bookingNavy,
-            ),
-          ),
-          const SizedBox(height: 7),
-          TextFormField(
-            controller: controller,
-            keyboardType: keyboard,
-            maxLength: maxLength,
-            textCapitalization: TextCapitalization.words,
-            validator: (value) {
-              if (!optional &&
-                  (value == null || value.trim().isEmpty)) {
-                return 'Please enter $title';
-              }
-              return null;
-            },
-            decoration: InputDecoration(
-              counterText: '',
-              hintText: hint,
-              filled: true,
-              fillColor: Colors.white,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: bookingBackground,
-      appBar: AppBar(
-        title: const Text('Add Service Address'),
-        backgroundColor: bookingNavy,
-        foregroundColor: Colors.white,
-      ),
-      body: Form(
-        key: _formKey,
-        child: ListView(
-          padding: const EdgeInsets.all(18),
-          children: [
-            const Text(
-              'Address Type',
-              style: TextStyle(
-                fontWeight: FontWeight.w800,
-                color: bookingNavy,
-              ),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              children: ['HOME', 'OFFICE', 'OTHER']
-                  .map(
-                    (value) => ChoiceChip(
-                      label: Text(value),
-                      selected: _label == value,
-                      onSelected: (_) {
-                        setState(() => _label = value);
-                      },
-                    ),
-                  )
-                  .toList(),
-            ),
-            const SizedBox(height: 18),
-            _field('City', 'Enter city', _city),
-            _field(
-              'Full Address / Area',
-              'Area, street, locality',
-              _line1,
-            ),
-            _field(
-              'House / Flat / Building No.',
-              'House or building number',
-              _line2,
-            ),
-            _field(
-              'Landmark (optional)',
-              'Near market, park etc.',
-              _landmark,
-              optional: true,
-            ),
-            _field(
-              'Postal Code',
-              '6-digit PIN code',
-              _pin,
-              keyboard: TextInputType.number,
-              maxLength: 6,
-            ),
-            const SizedBox(height: 10),
-            SizedBox(
-              height: 52,
-              child: FilledButton(
-                onPressed: _saving ? null : _save,
-                style: FilledButton.styleFrom(
-                  backgroundColor: bookingOrange,
-                ),
-                child: _saving
-                    ? const CircularProgressIndicator(
-                        color: Colors.white,
-                      )
-                    : const Text(
-                        'Save Address',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w800,
-                        ),
-                      ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 class BookingPreviewScreen extends StatelessWidget {
   final KaamdarSubService item;
   final BookingAddress address;
@@ -1191,6 +822,7 @@ class BookingPreviewScreen extends StatelessWidget {
           _card([
             _line('Address Type', address.label),
             _line('Full Address', address.fullAddress),
+            _line('Post Office', address.postOffice),
           ]),
           const SizedBox(height: 20),
           _heading('Payment Summary'),
